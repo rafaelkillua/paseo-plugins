@@ -94,7 +94,7 @@ describe("gh calls", () => {
 		const workspaceId = nextWorkspace();
 		await list(workspaceId);
 		expect(sentArgs()).toEqual([
-			"repo view --json nameWithOwner,url",
+			"repo view --json nameWithOwner,url,issues,pullRequests",
 			"pr list --state open --limit 200 --json number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
 			"issue list --state open --limit 200 --json number,title,url,author,labels,updatedAt",
 			`run list --limit 200 --json ${RUN_FIELDS}`,
@@ -209,7 +209,12 @@ describe("CI state derivation", () => {
 describe("list mapping", () => {
 	it("maps pull requests, issues and labels", async () => {
 		fakeGh({
-			"repo view": { nameWithOwner: "o/r", url: "https://example.com/o/r" },
+			"repo view": {
+				nameWithOwner: "o/r",
+				url: "https://example.com/o/r",
+				issues: { totalCount: 941 },
+				pullRequests: { totalCount: 1192 },
+			},
 			"pr list": [rawPr],
 			"issue list": [
 				{
@@ -231,6 +236,7 @@ describe("list mapping", () => {
 			nameWithOwner: "o/r",
 			url: "https://example.com/o/r",
 		});
+		expect(result).toMatchObject({ prTotal: 1192, issueTotal: 941 });
 		expect(result.prs[0]).toMatchObject({
 			number: 7,
 			author: "octocat",

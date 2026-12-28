@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CiState, Issue, PullRequest } from "../shared/github";
-import { LIST_LIMIT, listRpc } from "../shared/github";
+import { listRpc } from "../shared/github";
 import type { Selection } from "./dialogs";
 import { SelectionModal } from "./dialogs";
 import type { PluginTheme } from "./ui";
@@ -218,6 +218,7 @@ function Section({
 	theme,
 	title,
 	count,
+	total,
 	url,
 	error,
 	emptyText,
@@ -226,13 +227,15 @@ function Section({
 	theme: PluginTheme;
 	title: string;
 	count: number;
+	total: number;
 	url: string;
 	error: string | null;
 	emptyText: string;
 	children: ReactNode;
 }) {
 	const size = fontSize(theme);
-	const countLabel = count >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(count);
+	const countLabel =
+		total > count ? `${total} · latest ${count}` : String(count);
 	return (
 		<View
 			style={{
@@ -357,6 +360,7 @@ function Lists({
 								accessibilityRole="link"
 								onPress={() => void openExternalUrl(repoUrl)}
 								style={hoverStyle(theme, {
+									marginLeft: -6,
 									alignSelf: "flex-start",
 									paddingHorizontal: 6,
 									paddingVertical: 2,
@@ -432,6 +436,7 @@ function Lists({
 								error={data.prError}
 								theme={theme}
 								title="Pull Requests"
+								total={data.prTotal}
 								url={`${data.repo.url}/pulls`}
 							>
 								<Pages
@@ -457,6 +462,7 @@ function Lists({
 								error={data.issueError}
 								theme={theme}
 								title="Issues"
+								total={data.issueTotal}
 								url={`${data.repo.url}/issues`}
 							>
 								<Pages

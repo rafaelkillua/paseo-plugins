@@ -205,9 +205,15 @@ function CiDialog({
 				{query.data
 					? ` · updated at ${new Date(query.data.updatedAt).toLocaleTimeString("en-US")}`
 					: ""}
-				{query.isFetching ? "" : ` · auto-refresh in ${secondsLeft}s`}
 			</Text>
-			<View style={{ flexDirection: "row", gap: 8 }}>
+			<View
+				style={{
+					flexDirection: "row",
+					flexWrap: "wrap",
+					alignItems: "center",
+					gap: 8,
+				}}
+			>
 				<Button
 					disabled={query.isFetching}
 					label={query.isFetching ? "Refreshing..." : "Refresh"}
@@ -219,6 +225,9 @@ function CiDialog({
 					onPress={() => void openExternalUrl(`${pr.url}/checks`)}
 					theme={theme}
 				/>
+				{query.isFetching ? null : (
+					<Text style={muted}>auto-refresh in {secondsLeft}s</Text>
+				)}
 			</View>
 			{query.error ? (
 				<Note danger theme={theme}>

@@ -157,7 +157,12 @@ function toPr(raw: Raw, runs: Raw[]) {
 
 async function fetchList(cwd: string): Promise<ListResult> {
 	const [repo, prs, issues, runs] = await Promise.allSettled([
-		gh(cwd, ["repo", "view", "--json", "nameWithOwner,url"]),
+		gh(cwd, [
+			"repo",
+			"view",
+			"--json",
+			"nameWithOwner,url,issues,pullRequests",
+		]),
 		gh(cwd, [
 			"pr",
 			"list",
@@ -204,6 +209,14 @@ async function fetchList(cwd: string): Promise<ListResult> {
 						labels: labels(i.labels),
 					}))
 				: [],
+		prTotal: Number(
+			repo.status === "fulfilled"
+				? (repo.value.pullRequests?.totalCount ?? 0)
+				: 0
+		),
+		issueTotal: Number(
+			repo.status === "fulfilled" ? (repo.value.issues?.totalCount ?? 0) : 0
+		),
 		prError: message(prs),
 		issueError: message(issues),
 	};

@@ -57,6 +57,9 @@ export const listRpc = defineRpc({
 		repoError: z.string().nullable(),
 		prs: z.array(pr),
 		issues: z.array(issue),
+		/** Open items in the repository; the lists stop at `LIST_LIMIT`. */
+		prTotal: z.number(),
+		issueTotal: z.number(),
 		prError: z.string().nullable(),
 		issueError: z.string().nullable(),
 	}),
