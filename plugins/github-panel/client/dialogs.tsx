@@ -173,6 +173,7 @@ function CiDialog({
 				headSha: pr.headSha,
 				ciState: data.ciState,
 				hasRuns: data.runs.length > 0,
+				updatedAt: data.updatedAt,
 			});
 		}
 	}, [data]);

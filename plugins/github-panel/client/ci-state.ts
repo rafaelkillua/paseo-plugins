@@ -5,19 +5,37 @@ export interface CiReport {
 	hasRuns: boolean;
 	headSha: string;
 	number: number;
+	/** When the server read it. */
+	updatedAt: number;
 }
 
-/** Writes what the CI dialog read into the list, only for the commit it read. */
-export function applyCiReport<T extends { prs: PullRequest[] }>(
-	list: T,
-	{ number, headSha, ciState, hasRuns }: CiReport
-): T {
+export type CiReports = Record<string, CiReport>;
+
+const key = ({ number, headSha }: { number: number; headSha: string }) =>
+	`${number}:${headSha}`;
+
+export function addCiReport(reports: CiReports, report: CiReport): CiReports {
+	return { ...reports, [key(report)]: report };
+}
+
+/**
+ * Lays what the CI dialog read over the list, only for the same commit and only
+ * when it is newer than the list. The cached list itself is not rewritten.
+ */
+export function applyCiReports<
+	T extends { prs: PullRequest[]; updatedAt: number },
+>(list: T, reports: CiReports): T {
 	return {
 		...list,
-		prs: list.prs.map((pr) =>
-			pr.number === number && pr.headSha === headSha
-				? { ...pr, ciState, hasRuns: pr.hasRuns || hasRuns }
-				: pr
-		),
+		prs: list.prs.map((pr) => {
+			const report = reports[key(pr)];
+			return report && report.updatedAt > list.updatedAt
+				? {
+						...pr,
+						ciState: report.ciState,
+						hasRuns: pr.hasRuns || report.hasRuns,
+					}
+				: pr;
+		}),
 	};
 }

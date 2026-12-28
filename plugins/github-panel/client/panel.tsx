@@ -1,14 +1,14 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { openExternalUrl, useRpc, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Issue, PullRequest } from "../shared/github";
 import { listRpc } from "../shared/github";
-import type { CiReport } from "./ci-state";
-import { applyCiReport } from "./ci-state";
+import type { CiReport, CiReports } from "./ci-state";
+import { addCiReport, applyCiReports } from "./ci-state";
 import type { Selection } from "./dialogs";
 import { SelectionModal } from "./dialogs";
 import type { PluginTheme, Scope } from "./ui";
@@ -373,11 +373,9 @@ function Lists({
 }) {
 	const { workspaceId } = scope;
 	const list = useRpc(listRpc);
-	const queryClient = useQueryClient();
 	const force = useRef(false);
-	const queryKey = ["github-list", scope];
 	const query = useQuery({
-		queryKey,
+		queryKey: ["github-list", scope],
 		queryFn: () => {
 			const forced = force.current;
 			force.current = false;
@@ -389,15 +387,11 @@ function Lists({
 	const [width, setWidth] = useState(0);
 	const columns = width >= TWO_COLUMNS_MIN_WIDTH;
 	const size = fontSize(theme);
-	const { data } = query;
+	const [reports, setReports] = useState<CiReports>({});
+	const data = query.data && applyCiReports(query.data, reports);
 
 	const reportCi = (report: CiReport) =>
-		queryClient.setQueryData<typeof data>(
-			queryKey,
-			(old) => (old ? applyCiReport(old, report) : old),
-			// The list itself was not read again.
-			{ updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt }
-		);
+		setReports((old) => addCiReport(old, report));
 
 	return (
 		<View
