@@ -117,14 +117,14 @@ export function DetailDialog({
 				))}
 			</View>
 			<View style={{ flexDirection: "row", gap: 8 }}>
-				{selection.kind === "pr" ? (
-					<Button label="View CI" onPress={onShowCi} theme={theme} />
-				) : null}
 				<Button
 					label="Open on GitHub ↗"
 					onPress={() => void openExternalUrl(url)}
 					theme={theme}
 				/>
+				{selection.kind === "pr" ? (
+					<Button label="View CI" onPress={onShowCi} theme={theme} />
+				) : null}
 			</View>
 			<Description body={data?.body} error={query.error} theme={theme} />
 		</>
@@ -215,14 +215,14 @@ function CiDialog({
 				}}
 			>
 				<Button
-					disabled={query.isFetching}
-					label={query.isFetching ? "Refreshing..." : "Refresh"}
-					onPress={() => void query.refetch()}
+					label="GitHub Checks ↗"
+					onPress={() => void openExternalUrl(`${pr.url}/checks`)}
 					theme={theme}
 				/>
 				<Button
-					label="GitHub Checks ↗"
-					onPress={() => void openExternalUrl(`${pr.url}/checks`)}
+					disabled={query.isFetching}
+					label={query.isFetching ? "Refreshing..." : "Refresh"}
+					onPress={() => void query.refetch()}
 					theme={theme}
 				/>
 				{query.isFetching ? null : (
