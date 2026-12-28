@@ -5,5 +5,10 @@
   "requirements": {
     "paseo": ">=0.22.4"
   },
-  "media": ["assets/panel.png"]
+  "media": [
+    "assets/panel.png",
+    "assets/ci.png",
+    "assets/pull-request.png",
+    "assets/issue.png"
+  ]
 }
