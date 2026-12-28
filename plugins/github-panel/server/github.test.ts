@@ -74,7 +74,7 @@ const rawPr = {
 };
 
 const RUN_FIELDS =
-	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
+	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
 const sentArgs = () =>
 	vi.mocked(execCommand).mock.calls.map(([, args]) => args.join(" "));
 
@@ -113,7 +113,7 @@ describe("gh calls", () => {
 		await getDetail({ workspaceId, kind: "pr", number: 7 }, context);
 		await getCi({ workspaceId, headSha: "abc" }, context);
 		expect(sentArgs()).toEqual([
-			"pr view 7 --json title,url,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles",
+			"pr view 7 --json title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles",
 			`run list --commit=abc --limit 100 --json ${RUN_FIELDS}`,
 			"run view 1 --json jobs",
 		]);
@@ -182,6 +182,27 @@ describe("CI state derivation", () => {
 		});
 		const { prs } = await list();
 		expect(prs[0]?.ciState).toBe("passed");
+	});
+
+	it("keeps two workflows with the same name and event apart", async () => {
+		const runs = [
+			run({
+				databaseId: 1,
+				workflowDatabaseId: 10,
+				event: "push",
+				conclusion: "failure",
+				createdAt: "2026-01-01T00:00:00Z",
+			}),
+			run({
+				databaseId: 2,
+				workflowDatabaseId: 20,
+				event: "push",
+				createdAt: "2026-01-02T00:00:00Z",
+			}),
+		];
+		fakeGh({ "pr list": [rawPr], "run list": runs });
+		expect((await list()).prs[0]?.ciState).toBe("failed");
+		expect((await ci()).runs).toHaveLength(2);
 	});
 
 	it("ignores a success of an older commit on the same branch", async () => {
@@ -266,6 +287,24 @@ describe("list mapping", () => {
 		expect(result.prError).toBeNull();
 		expect(result.repoError).toBeNull();
 		expect(result.issues).toEqual([]);
+	});
+
+	it("reports a failed run list and keeps the pull requests", async () => {
+		fakeGh({
+			"pr list": [rawPr],
+			"run list": Object.assign(new Error("Command failed"), {
+				stderr: "HTTP 403\n",
+			}),
+		});
+		const result = await list();
+		expect(result.runError).toBe("HTTP 403");
+		expect(result.prError).toBeNull();
+		expect(result.prs).toHaveLength(1);
+	});
+
+	it("rejects the CI request when the run list fails", async () => {
+		fakeGh({ "run list": new Error("boom") });
+		await expect(ci()).rejects.toThrow("boom");
 	});
 
 	it("truncates a long description", async () => {
@@ -381,6 +420,7 @@ describe("workflow runs", () => {
 
 		fakeGh({ "run list": [run()], "run view": new Error("boom") });
 		const failed = await ci();
-		expect(failed.runs[0]?.jobs).toEqual([]);
+		expect(failed.ciState).toBe("passed");
+		expect(failed.runs[0]).toMatchObject({ jobs: [], jobsError: "boom" });
 	});
 });

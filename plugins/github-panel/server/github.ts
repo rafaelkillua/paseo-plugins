@@ -17,7 +17,7 @@ const MAX_SHOWN_WORKFLOWS = 8;
 const MAX_BODY_CHARS = 40_000;
 const HEX_COLOR = /^[0-9a-f]{6}$/iu;
 const RUN_FIELDS =
-	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
+	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
 
 type ListResult = RpcOutput<typeof listRpc>;
 const cache = new Map<string, ListResult>();
@@ -104,7 +104,10 @@ function latestByWorkflow(runs: Raw[]): Raw[] {
 	const byWorkflow = new Map<string, Raw>();
 	for (const run of runs) {
 		// A workflow triggered by both push and pull_request has one result per event.
-		const key = `${run.workflowName || run.name || run.databaseId}:${run.event}`;
+		// Two workflow files can share a display name, so the workflow id comes first.
+		const workflow =
+			run.workflowDatabaseId || run.workflowName || run.name || run.databaseId;
+		const key = `${workflow}:${run.event}`;
 		const best = byWorkflow.get(key);
 		const newer =
 			best &&
@@ -219,6 +222,7 @@ async function fetchList(cwd: string): Promise<ListResult> {
 		),
 		prError: message(prs),
 		issueError: message(issues),
+		runError: message(runs),
 	};
 }
 
@@ -268,8 +272,8 @@ export async function getDetail(
 	const cwd = await directoryOf(context, workspaceId);
 	const fields =
 		kind === "pr"
-			? "title,url,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles"
-			: "title,url,body,author,labels";
+			? "title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles"
+			: "title,body,author,labels";
 	const data: Raw = await gh(cwd, [
 		kind,
 		"view",
@@ -280,7 +284,6 @@ export async function getDetail(
 	const body = String(data.body ?? "");
 	return {
 		title: String(data.title ?? ""),
-		url: String(data.url ?? ""),
 		body:
 			body.length > MAX_BODY_CHARS
 				? `${body.slice(0, MAX_BODY_CHARS)}\n\n... (description truncated)`
@@ -349,15 +352,20 @@ export async function getCi(
 				url: String(run.url ?? ""),
 			};
 			if (state === "skipped") {
-				return { ...base, jobs: [] };
+				return { ...base, jobs: [], jobsError: null };
 			}
-			const view: Raw = await gh(cwd, [
-				"run",
-				"view",
-				String(base.id),
-				"--json",
-				"jobs",
-			]).catch(() => ({}));
+			let view: Raw;
+			try {
+				view = await gh(cwd, [
+					"run",
+					"view",
+					String(base.id),
+					"--json",
+					"jobs",
+				]);
+			} catch (error) {
+				return { ...base, jobs: [], jobsError: (error as Error).message };
+			}
 			const jobs = ((view.jobs ?? []) as Raw[]).slice(0, 25).map((j) => ({
 				name: String(j.name ?? "Job"),
 				status: String(j.status ?? ""),
@@ -370,7 +378,7 @@ export async function getCi(
 						?.name ?? ""
 				),
 			}));
-			return { ...base, jobs };
+			return { ...base, jobs, jobsError: null };
 		})
 	);
 

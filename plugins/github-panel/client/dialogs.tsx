@@ -2,7 +2,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Markdown, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import {
 	Pressable,
 	Modal as RNModal,
@@ -10,9 +10,11 @@ import {
 	Text,
 	View,
 } from "react-native";
-import type { CiState, Issue, PullRequest } from "../shared/github";
+import type { Issue, PullRequest } from "../shared/github";
 import { ciRpc, detailRpc } from "../shared/github";
-import type { PluginTheme } from "./ui";
+import { useAutoRefresh } from "./auto-refresh";
+import type { CiReport } from "./ci-state";
+import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
 	ciColor,
@@ -54,22 +56,23 @@ function Description({
 	);
 }
 
-export function DetailDialog({
+function DetailDialog({
 	theme,
-	workspaceId,
+	scope,
 	selection,
 	onShowCi,
 }: {
 	theme: PluginTheme;
-	workspaceId: string;
+	scope: Scope;
 	selection: Selection;
 	onShowCi: () => void;
 }) {
 	const detail = useRpc(detailRpc);
 	const { number, url } = selection.item;
 	const query = useQuery({
-		queryKey: ["github-detail", workspaceId, selection.kind, number],
-		queryFn: () => detail({ workspaceId, kind: selection.kind, number }),
+		queryKey: ["github-detail", scope, selection.kind, number],
+		queryFn: () =>
+			detail({ workspaceId: scope.workspaceId, kind: selection.kind, number }),
 	});
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
@@ -109,16 +112,20 @@ export function DetailDialog({
 						>
 							-{data.pr.deletions}
 						</Text>
-						<Text style={muted}>{data.pr.changedFiles} files</Text>
+						<Text style={muted}>
+							{data.pr.changedFiles}{" "}
+							{data.pr.changedFiles === 1 ? "file" : "files"}
+						</Text>
 					</>
 				) : null}
 				{data?.labels.map((label) => (
 					<LabelChip key={label.name} label={label} theme={theme} />
 				))}
 			</View>
-			<View style={{ flexDirection: "row", gap: 8 }}>
+			<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
 				<Button
-					label="Open on GitHub ↗"
+					icon="ExternalLink"
+					label="Open on GitHub"
 					onPress={() => void openExternalUrl(url)}
 					theme={theme}
 				/>
@@ -131,48 +138,25 @@ export function DetailDialog({
 	);
 }
 
-const CI_REFRESH_SECONDS = 30;
-
-/** Refetches every 30s while mounted and returns the seconds left. Closing the dialog unmounts it and clears the timer. */
-function useAutoRefresh(
-	settledAt: number,
-	isFetching: boolean,
-	refetch: () => unknown
-): number {
-	const [now, setNow] = useState(Date.now);
-	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, []);
-	const left = Math.min(
-		CI_REFRESH_SECONDS,
-		Math.max(0, Math.ceil((settledAt - now) / 1000) + CI_REFRESH_SECONDS)
-	);
-	const due = settledAt > 0 && left === 0 && !isFetching;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `refetch` must not retrigger this; only becoming due does.
-	useEffect(() => {
-		if (due) {
-			refetch();
-		}
-	}, [due]);
-	return left;
+function statusText(value: string): string {
+	return value.replaceAll("_", " ");
 }
 
 function CiDialog({
 	theme,
-	workspaceId,
+	scope,
 	pr,
-	onState,
+	onReport,
 }: {
 	theme: PluginTheme;
-	workspaceId: string;
+	scope: Scope;
 	pr: PullRequest;
-	onState: (state: CiState) => void;
+	onReport: (report: CiReport) => void;
 }) {
 	const ci = useRpc(ciRpc);
 	const query = useQuery({
-		queryKey: ["github-ci", workspaceId, pr.number, pr.headSha],
-		queryFn: () => ci({ workspaceId, headSha: pr.headSha }),
+		queryKey: ["github-ci", scope, pr.number, pr.headSha],
+		queryFn: () => ci({ workspaceId: scope.workspaceId, headSha: pr.headSha }),
 		staleTime: 0,
 	});
 	const secondsLeft = useAutoRefresh(
@@ -180,13 +164,18 @@ function CiDialog({
 		query.isFetching,
 		query.refetch
 	);
-	const state = query.data?.ciState;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `onState` is a new function on each render; only a state change must be reported.
+	const { data } = query;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `onReport` is a new function on each render; only new data must be reported.
 	useEffect(() => {
-		if (state) {
-			onState(state);
+		if (data) {
+			onReport({
+				number: pr.number,
+				headSha: pr.headSha,
+				ciState: data.ciState,
+				hasRuns: data.runs.length > 0,
+			});
 		}
-	}, [state]);
+	}, [data]);
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
 	return (
@@ -215,7 +204,8 @@ function CiDialog({
 				}}
 			>
 				<Button
-					label="GitHub Checks ↗"
+					icon="ExternalLink"
+					label="GitHub Checks"
 					onPress={() => void openExternalUrl(`${pr.url}/checks`)}
 					theme={theme}
 				/>
@@ -238,7 +228,7 @@ function CiDialog({
 				<Note theme={theme}>Loading CI workflows...</Note>
 			)}
 			{query.data?.runs.length === 0 ? (
-				<Note theme={theme}>No workflows found for this PR.</Note>
+				<Note theme={theme}>No workflows found for this pull request.</Note>
 			) : null}
 			{query.data?.runs.map((run) => (
 				<View
@@ -275,7 +265,9 @@ function CiDialog({
 						>
 							{run.workflowName}
 						</Text>
-						<Text style={muted}>{run.conclusion || run.status} ↗</Text>
+						<Text style={muted}>
+							{statusText(run.conclusion || run.status)}
+						</Text>
 					</Pressable>
 					{run.jobs.map((job) => (
 						<Pressable
@@ -304,11 +296,16 @@ function CiDialog({
 								{job.durationSec === null
 									? ""
 									: `${formatDuration(job.durationSec)} · `}
-								{job.conclusion || job.status}
+								{statusText(job.conclusion || job.status)}
 							</Text>
 						</Pressable>
 					))}
-					{run.jobs.length === 0 ? (
+					{run.jobsError ? (
+						<Note danger theme={theme}>
+							Could not load jobs: {run.jobsError}
+						</Note>
+					) : null}
+					{run.jobs.length === 0 && !run.jobsError ? (
 						<Note theme={theme}>
 							{run.state === "skipped"
 								? "Workflow skipped."
@@ -330,24 +327,24 @@ function modalTitle(selection: Selection | null): string {
 
 function DialogBody({
 	theme,
-	workspaceId,
+	scope,
 	selection,
 	onChange,
-	onCiState,
+	onCiReport,
 }: {
 	theme: PluginTheme;
-	workspaceId: string;
+	scope: Scope;
 	selection: Selection;
 	onChange: (selection: Selection | null) => void;
-	onCiState: (number: number, state: CiState) => void;
+	onCiReport: (report: CiReport) => void;
 }) {
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
 			<CiDialog
-				onState={(state) => onCiState(selection.item.number, state)}
+				onReport={onCiReport}
 				pr={selection.item}
+				scope={scope}
 				theme={theme}
-				workspaceId={workspaceId}
 			/>
 		);
 	}
@@ -358,9 +355,9 @@ function DialogBody({
 					onChange({ ...selection, view: "ci" });
 				}
 			}}
+			scope={scope}
 			selection={selection}
 			theme={theme}
-			workspaceId={workspaceId}
 		/>
 	);
 }
@@ -454,7 +451,12 @@ function Dialog({
 						>
 							{title}
 						</Text>
-						<Button label="✕" onPress={onClose} theme={theme} />
+						<Button
+							accessibilityLabel="Close dialog"
+							icon="X"
+							onPress={onClose}
+							theme={theme}
+						/>
 					</View>
 					<ScrollView
 						contentContainerStyle={{ padding: 24, gap: 16 }}
@@ -471,17 +473,17 @@ function Dialog({
 export function SelectionModal({
 	theme,
 	compact,
-	workspaceId,
+	scope,
 	selection,
 	onChange,
-	onCiState,
+	onCiReport,
 }: {
 	theme: PluginTheme;
 	compact: boolean;
-	workspaceId: string;
+	scope: Scope;
 	selection: Selection | null;
 	onChange: (selection: Selection | null) => void;
-	onCiState: (number: number, state: CiState) => void;
+	onCiReport: (report: CiReport) => void;
 }) {
 	return (
 		<Dialog
@@ -494,10 +496,10 @@ export function SelectionModal({
 			{selection ? (
 				<DialogBody
 					onChange={onChange}
-					onCiState={onCiState}
+					onCiReport={onCiReport}
+					scope={scope}
 					selection={selection}
 					theme={theme}
-					workspaceId={workspaceId}
 				/>
 			) : null}
 		</Dialog>
