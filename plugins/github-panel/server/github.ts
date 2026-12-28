@@ -1,4 +1,5 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { execCommand } from "@getpaseo/plugin/server";
 import type {
 	CiState,
@@ -7,9 +8,12 @@ import type {
 	Label,
 	listRpc,
 } from "../shared/github";
+import { LIST_LIMIT } from "../shared/github";
 
 const EXEC_TIMEOUT_MS = 15_000;
 const CACHE_TTL_MS = 30_000;
+const MAX_CACHE_ENTRIES = 50;
+const MAX_SHOWN_WORKFLOWS = 8;
 const MAX_BODY_CHARS = 40_000;
 const HEX_COLOR = /^[0-9a-f]{6}$/iu;
 const RUN_FIELDS =
@@ -23,11 +27,31 @@ const inFlight = new Map<string, Promise<ListResult>>();
 // biome-ignore lint/suspicious/noExplicitAny: untyped `gh` JSON, coerced field by field.
 type Raw = Record<string, any>;
 
+/** The client names a workspace; only the daemon decides which directory that is. */
+async function directoryOf(
+	{ paseo }: PluginHandlerContext,
+	workspaceId: string
+): Promise<string> {
+	const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+	if (!workspace?.workspaceDirectory) {
+		throw new Error(`Unknown workspace: ${workspaceId}`);
+	}
+	return workspace.workspaceDirectory;
+}
+
+/** `GH_REPO` would make `gh` ignore the repository of the workspace directory. */
+function ghEnv(): NodeJS.ProcessEnv {
+	const env = { ...process.env };
+	Reflect.deleteProperty(env, "GH_REPO");
+	return env;
+}
+
 // biome-ignore lint/suspicious/noExplicitAny: the shape depends on the `gh` command.
 async function gh(cwd: string, args: string[]): Promise<any> {
 	try {
 		const { stdout } = await execCommand("gh", args, {
 			cwd,
+			env: ghEnv(),
 			timeout: EXEC_TIMEOUT_MS,
 			maxBuffer: 10 * 1024 * 1024,
 		});
@@ -118,10 +142,7 @@ function summary(item: Raw) {
 function toPr(raw: Raw, runs: Raw[]) {
 	const headSha = String(raw.headRefOid ?? "");
 	const branch = String(raw.headRefName ?? "");
-	let matched = runs.filter((r) => r.headSha === headSha);
-	if (matched.length === 0) {
-		matched = runs.filter((r) => r.headBranch === branch);
-	}
+	const matched = runs.filter((r) => r.headSha === headSha);
 	const latest = latestByWorkflow(matched);
 	return {
 		...summary(raw),
@@ -142,7 +163,7 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			"--state",
 			"open",
 			"--limit",
-			"200",
+			String(LIST_LIMIT),
 			"--json",
 			"number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
 		]),
@@ -152,7 +173,7 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			"--state",
 			"open",
 			"--limit",
-			"200",
+			String(LIST_LIMIT),
 			"--json",
 			"number,title,url,author,labels,updatedAt",
 		]),
@@ -187,19 +208,37 @@ async function fetchList(cwd: string): Promise<ListResult> {
 	};
 }
 
-export function listGitHub({
-	cwd,
-	force,
-}: RpcInput<typeof listRpc>): Promise<ListResult> {
+/** Drops expired entries, then the oldest ones above the size cap. */
+function remember(cwd: string, result: ListResult) {
+	cache.delete(cwd);
+	for (const [key, entry] of cache) {
+		if (Date.now() - entry.updatedAt >= CACHE_TTL_MS) {
+			cache.delete(key);
+		}
+	}
+	for (const key of cache.keys()) {
+		if (cache.size < MAX_CACHE_ENTRIES) {
+			break;
+		}
+		cache.delete(key);
+	}
+	cache.set(cwd, result);
+}
+
+export async function listGitHub(
+	{ workspaceId, force }: RpcInput<typeof listRpc>,
+	context: PluginHandlerContext
+): Promise<ListResult> {
+	const cwd = await directoryOf(context, workspaceId);
 	const cached = cache.get(cwd);
 	if (!force && cached && Date.now() - cached.updatedAt < CACHE_TTL_MS) {
-		return Promise.resolve(cached);
+		return cached;
 	}
 	let pending = inFlight.get(cwd);
 	if (!pending) {
 		pending = fetchList(cwd)
 			.then((result) => {
-				cache.set(cwd, result);
+				remember(cwd, result);
 				return result;
 			})
 			.finally(() => inFlight.delete(cwd));
@@ -208,11 +247,11 @@ export function listGitHub({
 	return pending;
 }
 
-export async function getDetail({
-	cwd,
-	kind,
-	number,
-}: RpcInput<typeof detailRpc>): Promise<RpcOutput<typeof detailRpc>> {
+export async function getDetail(
+	{ workspaceId, kind, number }: RpcInput<typeof detailRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof detailRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
 	const fields =
 		kind === "pr"
 			? "title,url,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles"
@@ -255,18 +294,34 @@ function seconds(startedAt: string, completedAt: string): number | null {
 	return start > 0 ? Math.max(0, Math.round((end - start) / 1000)) : null;
 }
 
-export async function getCi({
-	cwd,
-	branch,
-	headSha,
-}: RpcInput<typeof ciRpc>): Promise<RpcOutput<typeof ciRpc>> {
-	const args = ["run", "list", "--limit", "25", "--json", RUN_FIELDS];
-	if (branch) {
-		args.push(`--branch=${branch}`);
-	}
-	const list: Raw[] = await gh(cwd, args);
-	const bySha = list.filter((r) => r.headSha === headSha);
-	const latest = latestByWorkflow(bySha.length > 0 ? bySha : list).slice(0, 8);
+export async function getCi(
+	{ workspaceId, headSha }: RpcInput<typeof ciRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof ciRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	const list: Raw[] = await gh(cwd, [
+		"run",
+		"list",
+		`--commit=${headSha}`,
+		"--limit",
+		"100",
+		"--json",
+		RUN_FIELDS,
+	]);
+	const rank: Record<CiState, number> = {
+		running: 0,
+		failed: 1,
+		passed: 2,
+		skipped: 3,
+		none: 4,
+	};
+	const stateOf = (r: Raw) => classify(r.status, r.conclusion);
+	const all = latestByWorkflow(list).sort(
+		(a, b) => rank[stateOf(a)] - rank[stateOf(b)]
+	);
+	// Aggregate every workflow; only the list shown is truncated.
+	const ciState = aggregate(all.map(stateOf));
+	const latest = all.slice(0, MAX_SHOWN_WORKFLOWS);
 
 	const runs = await Promise.all(
 		latest.map(async (run) => {
@@ -305,17 +360,5 @@ export async function getCi({
 		})
 	);
 
-	const rank: Record<CiState, number> = {
-		running: 0,
-		failed: 1,
-		passed: 2,
-		skipped: 3,
-		none: 4,
-	};
-	runs.sort((a, b) => rank[a.state] - rank[b.state]);
-	return {
-		updatedAt: Date.now(),
-		ciState: aggregate(runs.map((r) => r.state)),
-		runs,
-	};
+	return { updatedAt: Date.now(), ciState, runs };
 }

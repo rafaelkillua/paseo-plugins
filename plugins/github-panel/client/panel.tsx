@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CiState, Issue, PullRequest } from "../shared/github";
-import { listRpc } from "../shared/github";
+import { LIST_LIMIT, listRpc } from "../shared/github";
 import type { Selection } from "./dialogs";
 import { SelectionModal } from "./dialogs";
 import type { PluginTheme } from "./ui";
@@ -232,6 +232,7 @@ function Section({
 	children: ReactNode;
 }) {
 	const size = fontSize(theme);
+	const countLabel = count >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(count);
 	return (
 		<View
 			style={{
@@ -266,7 +267,7 @@ function Section({
 						fontSize: size.sm,
 					}}
 				>
-					{count}
+					{countLabel}
 				</Text>
 				{url ? (
 					<Pressable
@@ -302,22 +303,22 @@ function Section({
 function Lists({
 	theme,
 	layout,
-	cwd,
+	workspaceId,
 }: {
 	theme: PluginTheme;
 	layout: PluginWorkspacePanelProps["layout"];
-	cwd: string;
+	workspaceId: string;
 }) {
 	const list = useRpc(listRpc);
 	const queryClient = useQueryClient();
 	const force = useRef(false);
-	const queryKey = ["github-list", cwd];
+	const queryKey = ["github-list", workspaceId];
 	const query = useQuery({
 		queryKey,
 		queryFn: () => {
 			const forced = force.current;
 			force.current = false;
-			return list({ cwd, force: forced });
+			return list({ workspaceId, force: forced });
 		},
 		staleTime: 30_000,
 	});
@@ -478,11 +479,11 @@ function Lists({
 				) : null}
 			</ScrollView>
 			<SelectionModal
-				cwd={cwd}
 				onChange={setSelection}
 				onCiState={setCiState}
 				selection={selection}
 				theme={theme}
+				workspaceId={workspaceId}
 			/>
 		</View>
 	);
@@ -493,9 +494,17 @@ export function GitHubPanel({
 	layout,
 	workspaceId,
 }: PluginWorkspacePanelProps) {
-	const cwd = useWorkspace(workspaceId, (workspace) => workspace.directory);
-	// Keyed by cwd so an open dialog never carries over to another repository.
-	return cwd ? (
-		<Lists cwd={cwd} key={cwd} layout={layout} theme={theme} />
+	const directory = useWorkspace(
+		workspaceId,
+		(workspace) => workspace.directory
+	);
+	// Keyed by workspace and directory so an open dialog never carries over to another repository.
+	return directory ? (
+		<Lists
+			key={`${workspaceId}:${directory}`}
+			layout={layout}
+			theme={theme}
+			workspaceId={workspaceId}
+		/>
 	) : null;
 }

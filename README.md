@@ -25,12 +25,14 @@ Paseo plugins are trusted code: they run without a sandbox on the daemon machine
 
 ## Development
 
-Requires Node.js 22.12 or newer.
+Requires Node.js 22.22.2 or newer in the 22 line, or 24.15.0 or newer (`^22.22.2 || >=24.15.0`).
 
 ```sh
 npm run setup    # npm ci at the root and in each plugin
 npm run verify   # lint, typecheck, tests, link check
 ```
+
+`npm ci` sets `core.hooksPath` to `.githooks`, which rejects pushes to `main`. It does so only when this folder is the root of its Git work tree and no `core.hooksPath` is set already.
 
 To try a local change, install the folder: `paseo plugin add ./plugins/github-panel`.
 

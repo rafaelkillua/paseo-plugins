@@ -49,20 +49,20 @@ function Description({
 
 export function DetailDialog({
 	theme,
-	cwd,
+	workspaceId,
 	selection,
 	onShowCi,
 }: {
 	theme: PluginTheme;
-	cwd: string;
+	workspaceId: string;
 	selection: Selection;
 	onShowCi: () => void;
 }) {
 	const detail = useRpc(detailRpc);
 	const { number, url } = selection.item;
 	const query = useQuery({
-		queryKey: ["github-detail", cwd, selection.kind, number],
-		queryFn: () => detail({ cwd, kind: selection.kind, number }),
+		queryKey: ["github-detail", workspaceId, selection.kind, number],
+		queryFn: () => detail({ workspaceId, kind: selection.kind, number }),
 	});
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
@@ -126,19 +126,19 @@ export function DetailDialog({
 
 function CiDialog({
 	theme,
-	cwd,
+	workspaceId,
 	pr,
 	onState,
 }: {
 	theme: PluginTheme;
-	cwd: string;
+	workspaceId: string;
 	pr: PullRequest;
 	onState: (state: CiState) => void;
 }) {
 	const ci = useRpc(ciRpc);
 	const query = useQuery({
-		queryKey: ["github-ci", cwd, pr.number, pr.headSha],
-		queryFn: () => ci({ cwd, branch: pr.branch, headSha: pr.headSha }),
+		queryKey: ["github-ci", workspaceId, pr.number, pr.headSha],
+		queryFn: () => ci({ workspaceId, headSha: pr.headSha }),
 		staleTime: 0,
 	});
 	const state = query.data?.ciState;
@@ -281,13 +281,13 @@ function modalTitle(selection: Selection | null): string {
 
 function DialogBody({
 	theme,
-	cwd,
+	workspaceId,
 	selection,
 	onChange,
 	onCiState,
 }: {
 	theme: PluginTheme;
-	cwd: string;
+	workspaceId: string;
 	selection: Selection;
 	onChange: (selection: Selection | null) => void;
 	onCiState: (number: number, state: CiState) => void;
@@ -295,16 +295,15 @@ function DialogBody({
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
 			<CiDialog
-				cwd={cwd}
 				onState={(state) => onCiState(selection.item.number, state)}
 				pr={selection.item}
 				theme={theme}
+				workspaceId={workspaceId}
 			/>
 		);
 	}
 	return (
 		<DetailDialog
-			cwd={cwd}
 			onShowCi={() => {
 				if (selection.kind === "pr") {
 					onChange({ ...selection, view: "ci" });
@@ -312,19 +311,20 @@ function DialogBody({
 			}}
 			selection={selection}
 			theme={theme}
+			workspaceId={workspaceId}
 		/>
 	);
 }
 
 export function SelectionModal({
 	theme,
-	cwd,
+	workspaceId,
 	selection,
 	onChange,
 	onCiState,
 }: {
 	theme: PluginTheme;
-	cwd: string;
+	workspaceId: string;
 	selection: Selection | null;
 	onChange: (selection: Selection | null) => void;
 	onCiState: (number: number, state: CiState) => void;
@@ -342,11 +342,11 @@ export function SelectionModal({
 			<Modal.Content>
 				{selection ? (
 					<DialogBody
-						cwd={cwd}
 						onChange={onChange}
 						onCiState={onCiState}
 						selection={selection}
 						theme={theme}
+						workspaceId={workspaceId}
 					/>
 				) : null}
 			</Modal.Content>

@@ -9,7 +9,7 @@ Code, comments, UI strings, docs and commit messages are in English. Use the ter
 ## Tests
 
 - Write the test first at the seam: the exported server handlers.
-- Mock only at ports (`execCommand`). Do not mock internal modules.
+- Mock only at ports (`execCommand`, the Paseo SDK). Do not mock internal modules.
 - Do not weaken or delete a test to make it pass.
 - For a bug, use the `diagnosing-bugs` skill and add a failing test before the fix.
 

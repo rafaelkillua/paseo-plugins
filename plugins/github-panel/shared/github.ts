@@ -45,9 +45,12 @@ const pr = z.object({
 	hasRuns: z.boolean(),
 });
 
+/** Maximum number of open pull requests or issues that each list returns. */
+export const LIST_LIMIT = 200;
+
 export const listRpc = defineRpc({
 	name: "github.list",
-	input: z.object({ cwd: z.string().min(1), force: z.boolean() }),
+	input: z.object({ workspaceId: z.string().min(1), force: z.boolean() }),
 	output: z.object({
 		updatedAt: z.number(),
 		repo: z.object({ nameWithOwner: z.string(), url: z.string() }).nullable(),
@@ -62,7 +65,7 @@ export const listRpc = defineRpc({
 export const detailRpc = defineRpc({
 	name: "github.detail",
 	input: z.object({
-		cwd: z.string().min(1),
+		workspaceId: z.string().min(1),
 		kind: z.enum(["pr", "issue"]),
 		number: z.number().int().positive(),
 	}),
@@ -87,9 +90,8 @@ export const detailRpc = defineRpc({
 export const ciRpc = defineRpc({
 	name: "github.ci",
 	input: z.object({
-		cwd: z.string().min(1),
-		branch: z.string(),
-		headSha: z.string(),
+		workspaceId: z.string().min(1),
+		headSha: z.string().min(1),
 	}),
 	output: z.object({
 		updatedAt: z.number(),

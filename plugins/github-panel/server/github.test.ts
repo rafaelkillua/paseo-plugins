@@ -1,3 +1,4 @@
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { execCommand } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCi, getDetail, listGitHub } from "./github";
@@ -20,6 +21,32 @@ function fakeGh(responses: Responses) {
 		} as never);
 	});
 }
+
+/** A daemon that knows each workspace id `w<n>` as the directory `/repo/w<n>`. */
+const context = {
+	paseo: {
+		workspaces: {
+			ref: (id: string) => ({
+				refresh: () =>
+					Promise.resolve(
+						id.startsWith("w") ? { workspaceDirectory: `/repo/${id}` } : null
+					),
+			}),
+		},
+	},
+} as unknown as PluginHandlerContext;
+
+/** The list cache lives in the module, so each test uses its own workspace. */
+let counter = 0;
+const nextWorkspace = () => {
+	counter += 1;
+	return `w${counter}`;
+};
+
+const list = (workspaceId = nextWorkspace(), force = false) =>
+	listGitHub({ workspaceId, force }, context);
+const ci = () =>
+	getCi({ workspaceId: nextWorkspace(), headSha: "abc" }, context);
 
 function run(overrides: Record<string, unknown> = {}) {
 	return {
@@ -46,12 +73,10 @@ const rawPr = {
 	isDraft: true,
 };
 
-/** The list cache lives in the module, so each test uses its own directory. */
-let counter = 0;
-const nextCwd = () => {
-	counter += 1;
-	return `/repo-${counter}`;
-};
+const RUN_FIELDS =
+	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt";
+const sentArgs = () =>
+	vi.mocked(execCommand).mock.calls.map(([, args]) => args.join(" "));
 
 beforeEach(() => {
 	vi.mocked(execCommand).mockReset();
@@ -59,6 +84,54 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers();
+	vi.unstubAllEnvs();
+});
+
+describe("gh calls", () => {
+	it("sends the list commands from the workspace directory without GH_REPO", async () => {
+		vi.stubEnv("GH_REPO", "someone/else");
+		fakeGh({});
+		const workspaceId = nextWorkspace();
+		await list(workspaceId);
+		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
+			"pr list --state open --limit 200 --json number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
+			"issue list --state open --limit 200 --json number,title,url,author,labels,updatedAt",
+			`run list --limit 200 --json ${RUN_FIELDS}`,
+		]);
+		for (const [file, , options] of vi.mocked(execCommand).mock.calls) {
+			expect(file).toBe("gh");
+			expect(options?.cwd).toBe(`/repo/${workspaceId}`);
+			expect(options?.env).toBeDefined();
+			expect(options?.env).not.toHaveProperty("GH_REPO");
+		}
+	});
+
+	it("sends the detail and CI commands", async () => {
+		fakeGh({ "run list": [run()] });
+		const workspaceId = nextWorkspace();
+		await getDetail({ workspaceId, kind: "pr", number: 7 }, context);
+		await getCi({ workspaceId, headSha: "abc" }, context);
+		expect(sentArgs()).toEqual([
+			"pr view 7 --json title,url,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles",
+			`run list --commit=abc --limit 100 --json ${RUN_FIELDS}`,
+			"run view 1 --json jobs",
+		]);
+	});
+
+	it("rejects an unknown workspace before it runs gh", async () => {
+		fakeGh({});
+		const workspaceId = "/etc";
+		const error = "Unknown workspace: /etc";
+		await expect(list(workspaceId)).rejects.toThrow(error);
+		await expect(
+			getDetail({ workspaceId, kind: "issue", number: 1 }, context)
+		).rejects.toThrow(error);
+		await expect(
+			getCi({ workspaceId, headSha: "abc" }, context)
+		).rejects.toThrow(error);
+		expect(execCommand).not.toHaveBeenCalled();
+	});
 });
 
 describe("CI state derivation", () => {
@@ -80,7 +153,7 @@ describe("CI state derivation", () => {
 				"pr list": [rawPr],
 				"run list": [run({ status, conclusion })],
 			});
-			const { prs } = await listGitHub({ cwd: nextCwd(), force: false });
+			const { prs } = await list();
 			expect(prs[0]?.ciState).toBe(expected);
 		}
 	);
@@ -94,7 +167,7 @@ describe("CI state derivation", () => {
 				run({ workflowName: "Test", conclusion: "failure" }),
 			],
 		});
-		const { prs } = await listGitHub({ cwd: nextCwd(), force: false });
+		const { prs } = await list();
 		expect(prs[0]?.ciState).toBe("failed");
 	});
 
@@ -107,8 +180,29 @@ describe("CI state derivation", () => {
 				run({ conclusion: "skipped", createdAt: "2026-01-03T00:00:00Z" }),
 			],
 		});
-		const { prs } = await listGitHub({ cwd: nextCwd(), force: false });
+		const { prs } = await list();
 		expect(prs[0]?.ciState).toBe("passed");
+	});
+
+	it("ignores a success of an older commit on the same branch", async () => {
+		fakeGh({ "pr list": [rawPr], "run list": [run({ headSha: "old" })] });
+		const { prs } = await list();
+		expect(prs[0]).toMatchObject({ hasRuns: false, ciState: "none" });
+	});
+
+	it("counts workflows that the dialog does not show", async () => {
+		const running = Array.from({ length: 8 }, (_, i) =>
+			run({ workflowName: `R${i}`, status: "in_progress", conclusion: "" })
+		);
+		fakeGh({
+			"run list": [
+				...running,
+				run({ workflowName: "Broken", conclusion: "failure" }),
+			],
+		});
+		const result = await ci();
+		expect(result.runs).toHaveLength(8);
+		expect(result.ciState).toBe("failed");
 	});
 });
 
@@ -132,7 +226,7 @@ describe("list mapping", () => {
 				},
 			],
 		});
-		const result = await listGitHub({ cwd: nextCwd(), force: false });
+		const result = await list();
 		expect(result.repo).toEqual({
 			nameWithOwner: "o/r",
 			url: "https://example.com/o/r",
@@ -154,12 +248,6 @@ describe("list mapping", () => {
 		]);
 	});
 
-	it("matches runs by branch when no run has the head commit", async () => {
-		fakeGh({ "pr list": [rawPr], "run list": [run({ headSha: "old" })] });
-		const { prs } = await listGitHub({ cwd: nextCwd(), force: false });
-		expect(prs[0]).toMatchObject({ hasRuns: true, ciState: "passed" });
-	});
-
 	it("keeps each failure in its own section, with the gh stderr", async () => {
 		fakeGh({
 			"repo view": { nameWithOwner: "o/r", url: "u" },
@@ -167,7 +255,7 @@ describe("list mapping", () => {
 				stderr: "issues are disabled\n",
 			}),
 		});
-		const result = await listGitHub({ cwd: nextCwd(), force: false });
+		const result = await list();
 		expect(result.issueError).toBe("issues are disabled");
 		expect(result.prError).toBeNull();
 		expect(result.repoError).toBeNull();
@@ -176,11 +264,10 @@ describe("list mapping", () => {
 
 	it("truncates a long description", async () => {
 		fakeGh({ "issue view": { body: "a".repeat(40_001) } });
-		const detail = await getDetail({
-			cwd: nextCwd(),
-			kind: "issue",
-			number: 1,
-		});
+		const detail = await getDetail(
+			{ workspaceId: nextWorkspace(), kind: "issue", number: 1 },
+			context
+		);
 		expect(detail.body).toBe(
 			`${"a".repeat(40_000)}\n\n... (description truncated)`
 		);
@@ -195,40 +282,51 @@ describe("caching", () => {
 	it("reuses a result for 30 seconds, then reads again", async () => {
 		vi.useFakeTimers({ now: 0 });
 		fakeGh({});
-		const cwd = nextCwd();
-		const first = await listGitHub({ cwd, force: false });
+		const id = nextWorkspace();
+		const first = await list(id);
 		vi.setSystemTime(29_999);
-		expect(await listGitHub({ cwd, force: false })).toBe(first);
+		expect(await list(id)).toBe(first);
 		expect(calls()).toBe(CALLS_PER_LIST);
 		vi.setSystemTime(30_000);
-		await listGitHub({ cwd, force: false });
+		await list(id);
 		expect(calls()).toBe(CALLS_PER_LIST * 2);
 	});
 
 	it("skips the cache when forced", async () => {
 		fakeGh({});
-		const cwd = nextCwd();
-		await listGitHub({ cwd, force: false });
-		await listGitHub({ cwd, force: true });
+		const id = nextWorkspace();
+		await list(id);
+		await list(id, true);
 		expect(calls()).toBe(CALLS_PER_LIST * 2);
 	});
 
 	it("shares one read between concurrent requests", async () => {
 		fakeGh({});
-		const cwd = nextCwd();
-		const [a, b] = await Promise.all([
-			listGitHub({ cwd, force: false }),
-			listGitHub({ cwd, force: true }),
-		]);
+		const id = nextWorkspace();
+		const [a, b] = await Promise.all([list(id), list(id, true)]);
 		expect(a).toBe(b);
 		expect(calls()).toBe(CALLS_PER_LIST);
 	});
 
 	it("caches each directory separately", async () => {
 		fakeGh({});
-		await listGitHub({ cwd: nextCwd(), force: false });
-		await listGitHub({ cwd: nextCwd(), force: false });
+		await list();
+		await list();
 		expect(calls()).toBe(CALLS_PER_LIST * 2);
+	});
+
+	it("evicts the oldest directory above 50 entries", async () => {
+		vi.useFakeTimers({ now: 0 });
+		fakeGh({});
+		const oldest = nextWorkspace();
+		const first = await list(oldest);
+		const second = nextWorkspace();
+		const kept = await list(second);
+		await Promise.all(Array.from({ length: 48 }, () => list()));
+		expect(await list(second)).toBe(kept);
+		expect(await list(oldest)).toBe(first);
+		await list();
+		expect(await list(oldest)).not.toBe(first);
 	});
 });
 
@@ -259,14 +357,10 @@ describe("workflow runs", () => {
 				],
 			},
 		});
-		const ci = await getCi({
-			cwd: nextCwd(),
-			branch: "feature",
-			headSha: "abc",
-		});
-		expect(ci.ciState).toBe("running");
-		expect(ci.runs.map((r) => r.workflowName)).toEqual(["Busy", "Done"]);
-		expect(ci.runs[0]?.jobs[0]).toMatchObject({
+		const result = await ci();
+		expect(result.ciState).toBe("running");
+		expect(result.runs.map((r) => r.workflowName)).toEqual(["Busy", "Done"]);
+		expect(result.runs[0]?.jobs[0]).toMatchObject({
 			durationSec: 120,
 			currentStep: "Compile",
 			url: "https://example.com/run/1",
@@ -274,15 +368,13 @@ describe("workflow runs", () => {
 	});
 
 	it("does not read the jobs of a skipped run, and survives a failed jobs read", async () => {
-		fakeGh({
-			"run list": [run({ conclusion: "skipped" })],
-		});
-		const skipped = await getCi({ cwd: nextCwd(), branch: "", headSha: "abc" });
+		fakeGh({ "run list": [run({ conclusion: "skipped" })] });
+		const skipped = await ci();
 		expect(skipped.runs[0]?.jobs).toEqual([]);
 		expect(execCommand).toHaveBeenCalledTimes(1);
 
 		fakeGh({ "run list": [run()], "run view": new Error("boom") });
-		const failed = await getCi({ cwd: nextCwd(), branch: "", headSha: "abc" });
+		const failed = await ci();
 		expect(failed.runs[0]?.jobs).toEqual([]);
 	});
 });

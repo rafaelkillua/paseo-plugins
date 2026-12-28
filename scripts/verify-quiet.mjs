@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 // Runs the same checks as `npm run verify`, but prints output only for failing steps.
-// Keep the step list in sync with the "verify" script in package.json.
+// The steps are the `&&` parts of the "verify" script in package.json.
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
-const steps = [
-	["biome", "npm run check"],
-	["typecheck", "npm run typecheck"],
-	["test", "npm test"],
-	["check-links", "npm run check-links"],
-];
+const { scripts } = JSON.parse(
+	readFileSync(new URL("../package.json", import.meta.url), "utf8")
+);
+const steps = scripts.verify.split(" && ");
 
 let failed = 0;
-for (const [name, command] of steps) {
+for (const command of steps) {
 	const result = spawnSync(command, {
 		shell: true,
 		encoding: "utf8",
@@ -22,7 +21,7 @@ for (const [name, command] of steps) {
 	}
 	failed += 1;
 	const output = `${result.stdout}${result.stderr}`.trimEnd().split("\n");
-	console.log(`FAIL ${name} (exit ${result.status})`);
+	console.log(`FAIL ${command} (exit ${result.status})`);
 	console.log(output.slice(-60).join("\n"));
 }
 console.log(
