@@ -159,13 +159,11 @@ function toPr(raw: Raw, runs: Raw[]) {
 }
 
 async function fetchList(cwd: string): Promise<ListResult> {
-	const [repo, prs, issues, runs] = await Promise.allSettled([
-		gh(cwd, [
-			"repo",
-			"view",
-			"--json",
-			"nameWithOwner,url,issues,pullRequests",
-		]),
+	const [repo, totals, prs, issues, runs] = await Promise.allSettled([
+		gh(cwd, ["repo", "view", "--json", "nameWithOwner,url"]),
+		// Apart from the call above: a token without access to issues or pull
+		// requests must not hide the whole repository.
+		gh(cwd, ["repo", "view", "--json", "issues,pullRequests"]),
 		gh(cwd, [
 			"pr",
 			"list",
@@ -213,12 +211,12 @@ async function fetchList(cwd: string): Promise<ListResult> {
 					}))
 				: [],
 		prTotal: Number(
-			repo.status === "fulfilled"
-				? (repo.value.pullRequests?.totalCount ?? 0)
+			totals.status === "fulfilled"
+				? (totals.value.pullRequests?.totalCount ?? 0)
 				: 0
 		),
 		issueTotal: Number(
-			repo.status === "fulfilled" ? (repo.value.issues?.totalCount ?? 0) : 0
+			totals.status === "fulfilled" ? (totals.value.issues?.totalCount ?? 0) : 0
 		),
 		prError: message(prs),
 		issueError: message(issues),

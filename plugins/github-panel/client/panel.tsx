@@ -275,7 +275,7 @@ function Section({
 						fontSize: size.sm,
 					}}
 				>
-					{countLabel}
+					{error ? "" : countLabel}
 				</Text>
 				{url ? (
 					<Pressable

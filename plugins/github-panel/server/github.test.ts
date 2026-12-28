@@ -94,7 +94,8 @@ describe("gh calls", () => {
 		const workspaceId = nextWorkspace();
 		await list(workspaceId);
 		expect(sentArgs()).toEqual([
-			"repo view --json nameWithOwner,url,issues,pullRequests",
+			"repo view --json nameWithOwner,url",
+			"repo view --json issues,pullRequests",
 			"pr list --state open --limit 200 --json number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
 			"issue list --state open --limit 200 --json number,title,url,author,labels,updatedAt",
 			`run list --limit 200 --json ${RUN_FIELDS}`,
@@ -287,6 +288,23 @@ describe("list mapping", () => {
 		expect(result.prError).toBeNull();
 		expect(result.repoError).toBeNull();
 		expect(result.issues).toEqual([]);
+	});
+
+	it("keeps the repository when the totals cannot be read", async () => {
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const command = args.join(" ");
+			if (command === "repo view --json issues,pullRequests") {
+				return Promise.reject(new Error("Resource not accessible"));
+			}
+			const stdout = command.startsWith("repo view")
+				? JSON.stringify({ nameWithOwner: "o/r", url: "u" })
+				: "[]";
+			return Promise.resolve({ stdout, stderr: "" } as never);
+		});
+		const result = await list();
+		expect(result.repo).toEqual({ nameWithOwner: "o/r", url: "u" });
+		expect(result.repoError).toBeNull();
+		expect(result).toMatchObject({ prTotal: 0, issueTotal: 0 });
 	});
 
 	it("reports a failed run list and keeps the pull requests", async () => {
