@@ -8,6 +8,17 @@ Plugins for [Paseo](https://paseo.sh).
 
 ![GitHub panel showing pull requests and issues](plugins/github-panel/assets/panel.png)
 
+<details>
+<summary>More screenshots: CI, pull request and issue</summary>
+
+![CI dialog with workflow runs and jobs](plugins/github-panel/assets/ci.png)
+
+![Pull request dialog with its description](plugins/github-panel/assets/pull-request.png)
+
+![Issue dialog with its description](plugins/github-panel/assets/issue.png)
+
+</details>
+
 ## github-panel
 
 It opens as a workspace tab or in the Explorer, titled "Github Issues, PRs and CI".
