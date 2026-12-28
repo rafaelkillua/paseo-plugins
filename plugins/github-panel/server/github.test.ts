@@ -74,7 +74,7 @@ const rawPr = {
 };
 
 const RUN_FIELDS =
-	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt";
+	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
 const sentArgs = () =>
 	vi.mocked(execCommand).mock.calls.map(([, args]) => args.join(" "));
 

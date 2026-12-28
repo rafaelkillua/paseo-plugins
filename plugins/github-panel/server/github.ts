@@ -17,7 +17,7 @@ const MAX_SHOWN_WORKFLOWS = 8;
 const MAX_BODY_CHARS = 40_000;
 const HEX_COLOR = /^[0-9a-f]{6}$/iu;
 const RUN_FIELDS =
-	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt";
+	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
 
 type ListResult = RpcOutput<typeof listRpc>;
 const cache = new Map<string, ListResult>();
@@ -103,7 +103,8 @@ function latestByWorkflow(runs: Raw[]): Raw[] {
 	const skipped = (r: Raw) => classify(r.status, r.conclusion) === "skipped";
 	const byWorkflow = new Map<string, Raw>();
 	for (const run of runs) {
-		const key = String(run.workflowName || run.name || run.databaseId);
+		// A workflow triggered by both push and pull_request has one result per event.
+		const key = `${run.workflowName || run.name || run.databaseId}:${run.event}`;
 		const best = byWorkflow.get(key);
 		const newer =
 			best &&
