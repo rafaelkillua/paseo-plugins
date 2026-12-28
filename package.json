@@ -1,0 +1,27 @@
+{
+  "name": "paseo-plugins",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Plugins for Paseo.",
+  "license": "MIT",
+  "author": "rafaelkillua",
+  "type": "module",
+  "scripts": {
+    "check": "biome check .",
+    "check-links": "node scripts/check-links.mjs",
+    "fix": "biome check --write .",
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "setup": "npm ci && node scripts/plugins.mjs ci",
+    "test": "node scripts/plugins.mjs run test && node --test \"scripts/**/*.test.mjs\"",
+    "typecheck": "node scripts/plugins.mjs run typecheck",
+    "verify": "npm run check && npm run typecheck && npm test && npm run check-links",
+    "verify:quiet": "node scripts/verify-quiet.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "ultracite": "8.4.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

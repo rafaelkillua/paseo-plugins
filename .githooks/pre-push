@@ -1,0 +1,21 @@
+#!/bin/sh
+# Rejects a push that updates main. `npm ci` installs this hook (scripts/install-git-hooks.mjs).
+# Git writes one line for each ref to stdin: <local ref> <local sha> <remote ref> <remote sha>.
+# A remote sha of only zeros means that the branch does not exist yet: the first publish is allowed.
+status=0
+while read -r _ _ remote_ref remote_sha; do
+	case "$remote_ref" in
+	refs/heads/main)
+		case "$remote_sha" in
+		*[!0]*)
+			echo "pre-push: the push to $remote_ref is rejected." >&2
+			status=1
+			;;
+		esac
+		;;
+	esac
+done
+if [ "$status" -ne 0 ]; then
+	echo "Rule (AGENTS.md): push an <issue#>-<slug> branch and open a pull request to main." >&2
+fi
+exit "$status"

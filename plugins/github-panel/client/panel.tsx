@@ -1,0 +1,501 @@
+import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc, useWorkspace } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import type { CiState, Issue, PullRequest } from "../shared/github";
+import { listRpc } from "../shared/github";
+import type { Selection } from "./dialogs";
+import { SelectionModal } from "./dialogs";
+import type { PluginTheme } from "./ui";
+import {
+	Button,
+	CI_LABELS,
+	ciColor,
+	Dot,
+	fontSize,
+	formatRelative,
+	hoverStyle,
+	LabelChip,
+	Note,
+} from "./ui";
+
+/** Below this panel width the two lists stack (Explorer, phones). */
+const TWO_COLUMNS_MIN_WIDTH = 640;
+const PAGE_SIZE = 10;
+
+function PrRow({
+	theme,
+	pr,
+	onSelect,
+}: {
+	theme: PluginTheme;
+	pr: PullRequest;
+	onSelect: (view: "detail" | "ci") => void;
+}) {
+	const size = fontSize(theme);
+	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
+	return (
+		<View style={{ borderTopWidth: 1, borderTopColor: theme.colors.surface2 }}>
+			<Pressable
+				accessibilityRole="button"
+				onPress={() => onSelect("detail")}
+				style={hoverStyle(theme, { padding: 10, gap: 4 })}
+			>
+				<Text
+					style={{
+						color: theme.colors.foreground,
+						fontSize: size.base,
+						paddingRight: pr.hasRuns ? 68 : 0,
+					}}
+				>
+					<Text style={muted}>#{pr.number} </Text>
+					{pr.title}
+					{pr.isDraft ? <Text style={muted}> Draft</Text> : null}
+				</Text>
+				<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+					<Text style={muted}>{pr.branch}</Text>
+					{pr.author ? <Text style={muted}>@{pr.author}</Text> : null}
+					<Text style={[muted, { marginLeft: "auto" }]}>
+						{formatRelative(pr.updatedAt)}
+					</Text>
+				</View>
+			</Pressable>
+			{pr.hasRuns ? (
+				<Pressable
+					accessibilityLabel={`${CI_LABELS[pr.ciState]} on PR ${pr.number}, view details`}
+					accessibilityRole="button"
+					onPress={() => onSelect("ci")}
+					style={hoverStyle(theme, {
+						position: "absolute",
+						top: 8,
+						right: 10,
+						flexDirection: "row",
+						alignItems: "center",
+						gap: 6,
+						paddingHorizontal: 8,
+						paddingVertical: 2,
+						borderRadius: 6,
+						borderWidth: 1,
+						borderColor: theme.colors.surface2,
+					})}
+				>
+					<Dot color={ciColor(theme, pr.ciState)} />
+					<Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>
+						CI ›
+					</Text>
+				</Pressable>
+			) : null}
+		</View>
+	);
+}
+
+function IssueRow({
+	theme,
+	issue,
+	onPress,
+}: {
+	theme: PluginTheme;
+	issue: Issue;
+	onPress: () => void;
+}) {
+	const size = fontSize(theme);
+	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
+	return (
+		<Pressable
+			accessibilityRole="button"
+			onPress={onPress}
+			style={hoverStyle(theme, {
+				padding: 10,
+				gap: 4,
+				borderTopWidth: 1,
+				borderTopColor: theme.colors.surface2,
+			})}
+		>
+			<Text style={{ color: theme.colors.foreground, fontSize: size.base }}>
+				<Text style={muted}>#{issue.number} </Text>
+				{issue.title}
+			</Text>
+			<View
+				style={{
+					flexDirection: "row",
+					flexWrap: "wrap",
+					alignItems: "center",
+					gap: 6,
+				}}
+			>
+				{issue.labels.map((label) => (
+					<LabelChip key={label.name} label={label} theme={theme} />
+				))}
+				{issue.author ? <Text style={muted}>@{issue.author}</Text> : null}
+				<Text style={[muted, { marginLeft: "auto" }]}>
+					{formatRelative(issue.updatedAt)}
+				</Text>
+			</View>
+		</Pressable>
+	);
+}
+
+function Pages<T>({
+	theme,
+	items,
+	render,
+}: {
+	theme: PluginTheme;
+	items: T[];
+	render: (item: T) => ReactNode;
+}) {
+	const [wanted, setPage] = useState(0);
+	const total = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+	// A refresh can shrink the list below the current page.
+	const page = Math.min(wanted, total - 1);
+	return (
+		<>
+			{items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(render)}
+			{total > 1 ? (
+				<View
+					style={{
+						flexDirection: "row",
+						alignItems: "center",
+						justifyContent: "space-between",
+						padding: 10,
+						borderTopWidth: 1,
+						borderTopColor: theme.colors.surface2,
+					}}
+				>
+					<Button
+						disabled={page === 0}
+						label="‹ Previous"
+						onPress={() => setPage(page - 1)}
+						theme={theme}
+					/>
+					<Text
+						style={{
+							color: theme.colors.foregroundMuted,
+							fontSize: fontSize(theme).sm,
+						}}
+					>
+						{page + 1} of {total}
+					</Text>
+					<Button
+						disabled={page === total - 1}
+						label="Next ›"
+						onPress={() => setPage(page + 1)}
+						theme={theme}
+					/>
+				</View>
+			) : null}
+		</>
+	);
+}
+
+function SectionBody({
+	theme,
+	count,
+	error,
+	emptyText,
+	children,
+}: {
+	theme: PluginTheme;
+	count: number;
+	error: string | null;
+	emptyText: string;
+	children: ReactNode;
+}) {
+	if (error) {
+		return (
+			<Note danger theme={theme}>
+				{error}
+			</Note>
+		);
+	}
+	return count === 0 ? <Note theme={theme}>{emptyText}</Note> : children;
+}
+
+function Section({
+	theme,
+	title,
+	count,
+	url,
+	error,
+	emptyText,
+	children,
+}: {
+	theme: PluginTheme;
+	title: string;
+	count: number;
+	url: string;
+	error: string | null;
+	emptyText: string;
+	children: ReactNode;
+}) {
+	const size = fontSize(theme);
+	return (
+		<View
+			style={{
+				borderWidth: 1,
+				borderColor: theme.colors.surface2,
+				borderRadius: 10,
+				overflow: "hidden",
+				backgroundColor: theme.colors.surface1,
+			}}
+		>
+			<View
+				style={{
+					flexDirection: "row",
+					alignItems: "center",
+					gap: 8,
+					padding: 10,
+				}}
+			>
+				<Text
+					style={{
+						color: theme.colors.foreground,
+						fontSize: size.base,
+						fontWeight: "600",
+					}}
+				>
+					{title}
+				</Text>
+				<Text
+					style={{
+						flex: 1,
+						color: theme.colors.foregroundMuted,
+						fontSize: size.sm,
+					}}
+				>
+					{count}
+				</Text>
+				{url ? (
+					<Pressable
+						accessibilityRole="link"
+						onPress={() => void openExternalUrl(url)}
+						style={hoverStyle(theme, {
+							alignSelf: "flex-start",
+							paddingHorizontal: 6,
+							paddingVertical: 2,
+							borderRadius: 6,
+						})}
+					>
+						<Text
+							style={{ color: theme.colors.foregroundMuted, fontSize: size.sm }}
+						>
+							Open on GitHub ↗
+						</Text>
+					</Pressable>
+				) : null}
+			</View>
+			<SectionBody
+				count={count}
+				emptyText={emptyText}
+				error={error}
+				theme={theme}
+			>
+				{children}
+			</SectionBody>
+		</View>
+	);
+}
+
+function Lists({
+	theme,
+	layout,
+	cwd,
+}: {
+	theme: PluginTheme;
+	layout: PluginWorkspacePanelProps["layout"];
+	cwd: string;
+}) {
+	const list = useRpc(listRpc);
+	const queryClient = useQueryClient();
+	const force = useRef(false);
+	const queryKey = ["github-list", cwd];
+	const query = useQuery({
+		queryKey,
+		queryFn: () => {
+			const forced = force.current;
+			force.current = false;
+			return list({ cwd, force: forced });
+		},
+		staleTime: 30_000,
+	});
+	const [selection, setSelection] = useState<Selection | null>(null);
+	const [width, setWidth] = useState(0);
+	const columns = width >= TWO_COLUMNS_MIN_WIDTH;
+	const size = fontSize(theme);
+	const { data } = query;
+	const repoUrl = data?.repo?.url ?? "";
+
+	const setCiState = (number: number, ciState: CiState) =>
+		queryClient.setQueryData<typeof data>(queryKey, (old) =>
+			old
+				? {
+						...old,
+						prs: old.prs.map((pr) =>
+							pr.number === number ? { ...pr, ciState } : pr
+						),
+					}
+				: old
+		);
+
+	return (
+		<View
+			onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+			style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+		>
+			<ScrollView
+				contentContainerStyle={{ padding: layout.compact ? 10 : 16, gap: 12 }}
+				style={{ flex: 1 }}
+			>
+				<View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+					<View style={{ flex: 1 }}>
+						{data?.repo ? (
+							<Pressable
+								accessibilityRole="link"
+								onPress={() => void openExternalUrl(repoUrl)}
+								style={hoverStyle(theme, {
+									alignSelf: "flex-start",
+									paddingHorizontal: 6,
+									paddingVertical: 2,
+									borderRadius: 6,
+								})}
+							>
+								<Text
+									style={{
+										color: theme.colors.foreground,
+										fontSize: size.lg,
+										fontWeight: "600",
+									}}
+								>
+									{data.repo.nameWithOwner} ↗
+								</Text>
+							</Pressable>
+						) : (
+							<Text
+								style={{
+									color: theme.colors.foreground,
+									fontSize: size.lg,
+									fontWeight: "600",
+								}}
+							>
+								GitHub
+							</Text>
+						)}
+						{data ? (
+							<Text
+								style={{
+									color: theme.colors.foregroundMuted,
+									fontSize: size.sm,
+								}}
+							>
+								Updated at{" "}
+								{new Date(data.updatedAt).toLocaleTimeString("en-US")}
+							</Text>
+						) : null}
+					</View>
+					<Button
+						disabled={query.isFetching}
+						label={query.isFetching ? "Refreshing..." : "Refresh"}
+						onPress={() => {
+							force.current = true;
+							void query.refetch();
+						}}
+						theme={theme}
+					/>
+				</View>
+				{query.error ? (
+					<Note danger theme={theme}>
+						{query.error.message}
+					</Note>
+				) : null}
+				{data || query.error ? null : <Note theme={theme}>Loading...</Note>}
+				{data && !data.repo ? (
+					<Note danger theme={theme}>
+						{data.repoError}
+					</Note>
+				) : null}
+				{data?.repo ? (
+					<View
+						style={{
+							flexDirection: columns ? "row" : "column",
+							alignItems: columns ? "flex-start" : "stretch",
+							gap: 12,
+						}}
+					>
+						<View style={columns ? { flex: 1 } : null}>
+							<Section
+								count={data.prs.length}
+								emptyText="No open pull requests."
+								error={data.prError}
+								theme={theme}
+								title="Pull Requests"
+								url={`${data.repo.url}/pulls`}
+							>
+								<Pages
+									items={data.prs}
+									render={(pr) => (
+										<PrRow
+											key={pr.number}
+											onSelect={(view) =>
+												setSelection({ kind: "pr", item: pr, view })
+											}
+											pr={pr}
+											theme={theme}
+										/>
+									)}
+									theme={theme}
+								/>
+							</Section>
+						</View>
+						<View style={columns ? { flex: 1 } : null}>
+							<Section
+								count={data.issues.length}
+								emptyText="No open issues."
+								error={data.issueError}
+								theme={theme}
+								title="Issues"
+								url={`${data.repo.url}/issues`}
+							>
+								<Pages
+									items={data.issues}
+									render={(issue) => (
+										<IssueRow
+											issue={issue}
+											key={issue.number}
+											onPress={() =>
+												setSelection({ kind: "issue", item: issue })
+											}
+											theme={theme}
+										/>
+									)}
+									theme={theme}
+								/>
+							</Section>
+						</View>
+					</View>
+				) : null}
+			</ScrollView>
+			<SelectionModal
+				cwd={cwd}
+				onChange={setSelection}
+				onCiState={setCiState}
+				selection={selection}
+				theme={theme}
+			/>
+		</View>
+	);
+}
+
+export function GitHubPanel({
+	theme,
+	layout,
+	workspaceId,
+}: PluginWorkspacePanelProps) {
+	const cwd = useWorkspace(workspaceId, (workspace) => workspace.directory);
+	// Keyed by cwd so an open dialog never carries over to another repository.
+	return cwd ? (
+		<Lists cwd={cwd} key={cwd} layout={layout} theme={theme} />
+	) : null;
+}
