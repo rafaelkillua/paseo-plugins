@@ -5,8 +5,8 @@ export interface CiReport {
 	hasRuns: boolean;
 	headSha: string;
 	number: number;
-	/** When the server read it. */
-	updatedAt: number;
+	/** When the server read the runs. */
+	runsReadAt: number;
 }
 
 export type CiReports = Record<string, CiReport>;
@@ -23,13 +23,13 @@ export function addCiReport(reports: CiReports, report: CiReport): CiReports {
  * when it is newer than the list. The cached list itself is not rewritten.
  */
 export function applyCiReports<
-	T extends { prs: PullRequest[]; updatedAt: number },
+	T extends { prs: PullRequest[]; runsReadAt: number },
 >(list: T, reports: CiReports): T {
 	return {
 		...list,
 		prs: list.prs.map((pr) => {
 			const report = reports[key(pr)];
-			return report && report.updatedAt > list.updatedAt
+			return report && report.runsReadAt > list.runsReadAt
 				? {
 						...pr,
 						ciState: report.ciState,

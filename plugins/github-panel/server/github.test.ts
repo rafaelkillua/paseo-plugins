@@ -304,7 +304,7 @@ describe("list mapping", () => {
 		const result = await list();
 		expect(result.repo).toEqual({ nameWithOwner: "o/r", url: "u" });
 		expect(result.repoError).toBeNull();
-		expect(result).toMatchObject({ prTotal: 0, issueTotal: 0 });
+		expect(result).toMatchObject({ prTotal: null, issueTotal: null });
 	});
 
 	it("reports a failed run list and keeps the pull requests", async () => {
@@ -335,6 +335,24 @@ describe("list mapping", () => {
 			`${"a".repeat(40_000)}\n\n... (description truncated)`
 		);
 		expect(detail.pr).toBeNull();
+	});
+});
+
+describe("run read time", () => {
+	it("stamps the run list before the slow job lookups", async () => {
+		vi.useFakeTimers({ now: 1000 });
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const isView = args[1] === "view";
+			if (isView) {
+				vi.setSystemTime(9000);
+			}
+			return Promise.resolve({
+				stdout: JSON.stringify(isView ? { jobs: [] } : [run()]),
+				stderr: "",
+			} as never);
+		});
+		const result = await ci();
+		expect(result).toMatchObject({ runsReadAt: 1000, updatedAt: 9000 });
 	});
 });
 

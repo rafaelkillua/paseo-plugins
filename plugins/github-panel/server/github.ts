@@ -159,6 +159,8 @@ function toPr(raw: Raw, runs: Raw[]) {
 }
 
 async function fetchList(cwd: string): Promise<ListResult> {
+	// Stays 0 when the run list fails: any CI read is then newer.
+	let runsReadAt = 0;
 	const [repo, totals, prs, issues, runs] = await Promise.allSettled([
 		gh(cwd, ["repo", "view", "--json", "nameWithOwner,url"]),
 		// Apart from the call above: a token without access to issues or pull
@@ -184,13 +186,19 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			"--json",
 			"number,title,url,author,labels,updatedAt",
 		]),
-		gh(cwd, ["run", "list", "--limit", "200", "--json", RUN_FIELDS]),
+		gh(cwd, ["run", "list", "--limit", "200", "--json", RUN_FIELDS]).then(
+			(value) => {
+				runsReadAt = Date.now();
+				return value;
+			}
+		),
 	]);
 	const message = (r: PromiseSettledResult<unknown>) =>
 		r.status === "rejected" ? String(r.reason?.message ?? r.reason) : null;
 	const allRuns: Raw[] = runs.status === "fulfilled" ? runs.value : [];
 	return {
 		updatedAt: Date.now(),
+		runsReadAt,
 		repo:
 			repo.status === "fulfilled"
 				? {
@@ -210,14 +218,14 @@ async function fetchList(cwd: string): Promise<ListResult> {
 						labels: labels(i.labels),
 					}))
 				: [],
-		prTotal: Number(
+		prTotal:
 			totals.status === "fulfilled"
-				? (totals.value.pullRequests?.totalCount ?? 0)
-				: 0
-		),
-		issueTotal: Number(
-			totals.status === "fulfilled" ? (totals.value.issues?.totalCount ?? 0) : 0
-		),
+				? Number(totals.value.pullRequests?.totalCount ?? 0)
+				: null,
+		issueTotal:
+			totals.status === "fulfilled"
+				? Number(totals.value.issues?.totalCount ?? 0)
+				: null,
 		prError: message(prs),
 		issueError: message(issues),
 		runError: message(runs),
@@ -323,6 +331,8 @@ export async function getCi(
 		"--json",
 		RUN_FIELDS,
 	]);
+	// Before the job lookups, which can be slow.
+	const runsReadAt = Date.now();
 	const rank: Record<CiState, number> = {
 		running: 0,
 		failed: 1,
@@ -380,5 +390,5 @@ export async function getCi(
 		})
 	);
 
-	return { updatedAt: Date.now(), ciState, runs };
+	return { updatedAt: Date.now(), runsReadAt, ciState, runs };
 }

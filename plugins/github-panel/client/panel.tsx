@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Issue, PullRequest } from "../shared/github";
-import { listRpc } from "../shared/github";
+import { LIST_LIMIT, listRpc } from "../shared/github";
 import type { CiReport, CiReports } from "./ci-state";
 import { addCiReport, applyCiReports } from "./ci-state";
 import type { Selection } from "./dialogs";
@@ -230,7 +230,8 @@ function Section({
 	theme: PluginTheme;
 	title: string;
 	count: number;
-	total: number;
+	/** `null` when the totals could not be read. */
+	total: number | null;
 	url: string;
 	error: string | null;
 	/** A partial failure, shown above the items. */
@@ -239,7 +240,9 @@ function Section({
 	children: ReactNode;
 }) {
 	const size = fontSize(theme);
-	const loaded = total > count ? `${total} · latest ${count}` : String(count);
+	const capped = count >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(count);
+	const loaded =
+		total !== null && total > count ? `${total} · latest ${count}` : capped;
 	// A failed list has no count to show.
 	const countLabel = error ? "" : loaded;
 	return (

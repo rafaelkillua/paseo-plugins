@@ -9,14 +9,14 @@ const pr = {
 	hasRuns: false,
 } as PullRequest;
 
-const list = { prs: [pr], updatedAt: 100 };
+const list = { prs: [pr], runsReadAt: 100 };
 
-const apply = (headSha: string, updatedAt: number) =>
+const apply = (headSha: string, runsReadAt: number) =>
 	applyCiReports(
 		list,
 		addCiReport(
 			{},
-			{ number: 7, headSha, updatedAt, ciState: "passed", hasRuns: true }
+			{ number: 7, headSha, runsReadAt, ciState: "passed", hasRuns: true }
 		)
 	).prs[0];
 
