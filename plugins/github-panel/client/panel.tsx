@@ -479,6 +479,7 @@ function Lists({
 				) : null}
 			</ScrollView>
 			<SelectionModal
+				compact={layout.compact}
 				onChange={setSelection}
 				onCiState={setCiState}
 				selection={selection}

@@ -6,6 +6,8 @@ Plugins for [Paseo](https://paseo.sh).
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | [github-panel](plugins/github-panel/OVERVIEW.md) | Open pull requests, issues and CI status of the repository of each workspace. Read-only. |
 
+![GitHub panel showing pull requests and issues](plugins/github-panel/assets/panel.png)
+
 ## github-panel
 
 A simple, read-only GitHub view per workspace, shown as a tab titled "Github Issues, PRs and CI" or in the Explorer. Other plugins in the registry are cross-repository dashboards with write actions and automation. This one only shows the repository you are working in and never changes it.

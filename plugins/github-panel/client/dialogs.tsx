@@ -1,8 +1,15 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { Markdown, Modal } from "@getpaseo/plugin/client/ui";
+import { Markdown, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { Pressable, Text, View } from "react-native";
+import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
+import {
+	Pressable,
+	Modal as RNModal,
+	StyleSheet,
+	Text,
+	View,
+} from "react-native";
 import type { CiState, Issue, PullRequest } from "../shared/github";
 import { ciRpc, detailRpc } from "../shared/github";
 import type { PluginTheme } from "./ui";
@@ -124,6 +131,33 @@ export function DetailDialog({
 	);
 }
 
+const CI_REFRESH_SECONDS = 30;
+
+/** Refetches every 30s while mounted and returns the seconds left. Closing the dialog unmounts it and clears the timer. */
+function useAutoRefresh(
+	settledAt: number,
+	isFetching: boolean,
+	refetch: () => unknown
+): number {
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	const left = Math.min(
+		CI_REFRESH_SECONDS,
+		Math.max(0, Math.ceil((settledAt - now) / 1000) + CI_REFRESH_SECONDS)
+	);
+	const due = settledAt > 0 && left === 0 && !isFetching;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `refetch` must not retrigger this; only becoming due does.
+	useEffect(() => {
+		if (due) {
+			refetch();
+		}
+	}, [due]);
+	return left;
+}
+
 function CiDialog({
 	theme,
 	workspaceId,
@@ -141,6 +175,11 @@ function CiDialog({
 		queryFn: () => ci({ workspaceId, headSha: pr.headSha }),
 		staleTime: 0,
 	});
+	const secondsLeft = useAutoRefresh(
+		Math.max(query.dataUpdatedAt, query.errorUpdatedAt),
+		query.isFetching,
+		query.refetch
+	);
 	const state = query.data?.ciState;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `onState` is a new function on each render; only a state change must be reported.
 	useEffect(() => {
@@ -166,6 +205,7 @@ function CiDialog({
 				{query.data
 					? ` · updated at ${new Date(query.data.updatedAt).toLocaleTimeString("en-US")}`
 					: ""}
+				{query.isFetching ? "" : ` · auto-refresh in ${secondsLeft}s`}
 			</Text>
 			<View style={{ flexDirection: "row", gap: 8 }}>
 				<Button
@@ -316,40 +356,141 @@ function DialogBody({
 	);
 }
 
+/**
+ * The host `Modal` has a fixed width, so wide layouts draw their own, larger dialog.
+ * Compact layouts keep the host sheet.
+ */
+function Dialog({
+	theme,
+	compact,
+	title,
+	open,
+	onClose,
+	children,
+}: {
+	theme: PluginTheme;
+	compact: boolean;
+	title: string;
+	open: boolean;
+	onClose: () => void;
+	children: ReactNode;
+}) {
+	if (compact) {
+		return (
+			<Modal
+				onOpenChange={(next) => {
+					if (!next) {
+						onClose();
+					}
+				}}
+				open={open}
+				title={title}
+			>
+				<Modal.Content>{children}</Modal.Content>
+			</Modal>
+		);
+	}
+	return (
+		<RNModal
+			animationType="fade"
+			onRequestClose={onClose}
+			transparent
+			visible={open}
+		>
+			<View
+				style={{
+					flex: 1,
+					alignItems: "center",
+					justifyContent: "center",
+					padding: 24,
+				}}
+			>
+				<Pressable
+					accessibilityLabel="Close dialog"
+					onPress={onClose}
+					style={[
+						StyleSheet.absoluteFill,
+						{ backgroundColor: "rgba(0, 0, 0, 0.6)" },
+					]}
+				/>
+				<View
+					style={{
+						width: "100%",
+						maxWidth: 920,
+						height: "85%",
+						backgroundColor: theme.colors.surface0,
+						borderWidth: 1,
+						borderColor: theme.colors.surface2,
+						borderRadius: 12,
+						overflow: "hidden",
+					}}
+				>
+					<View
+						style={{
+							flexDirection: "row",
+							alignItems: "center",
+							justifyContent: "space-between",
+							paddingHorizontal: 24,
+							paddingVertical: 12,
+							borderBottomWidth: 1,
+							borderBottomColor: theme.colors.surface2,
+						}}
+					>
+						<Text
+							style={{
+								color: theme.colors.foreground,
+								fontSize: fontSize(theme).base,
+								fontWeight: "600",
+							}}
+						>
+							{title}
+						</Text>
+						<Button label="✕" onPress={onClose} theme={theme} />
+					</View>
+					<ScrollView
+						contentContainerStyle={{ padding: 24, gap: 16 }}
+						style={{ flex: 1 }}
+					>
+						{children}
+					</ScrollView>
+				</View>
+			</View>
+		</RNModal>
+	);
+}
+
 export function SelectionModal({
 	theme,
+	compact,
 	workspaceId,
 	selection,
 	onChange,
 	onCiState,
 }: {
 	theme: PluginTheme;
+	compact: boolean;
 	workspaceId: string;
 	selection: Selection | null;
 	onChange: (selection: Selection | null) => void;
 	onCiState: (number: number, state: CiState) => void;
 }) {
 	return (
-		<Modal
-			onOpenChange={(open) => {
-				if (!open) {
-					onChange(null);
-				}
-			}}
+		<Dialog
+			compact={compact}
+			onClose={() => onChange(null)}
 			open={selection !== null}
+			theme={theme}
 			title={modalTitle(selection)}
 		>
-			<Modal.Content>
-				{selection ? (
-					<DialogBody
-						onChange={onChange}
-						onCiState={onCiState}
-						selection={selection}
-						theme={theme}
-						workspaceId={workspaceId}
-					/>
-				) : null}
-			</Modal.Content>
-		</Modal>
+			{selection ? (
+				<DialogBody
+					onChange={onChange}
+					onCiState={onCiState}
+					selection={selection}
+					theme={theme}
+					workspaceId={workspaceId}
+				/>
+			) : null}
+		</Dialog>
 	);
 }

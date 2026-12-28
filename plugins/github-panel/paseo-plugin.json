@@ -2,5 +2,8 @@
   "id": "github-panel",
   "name": "GitHub Panel",
   "description": "Simple, read-only view of pull requests, issues and CI for the repository of each workspace, in a tab or in the Explorer.",
-  "requirements": { "paseo": ">=0.22.4" }
+  "requirements": {
+    "paseo": ">=0.22.4"
+  },
+  "media": ["assets/panel.png"]
 }
