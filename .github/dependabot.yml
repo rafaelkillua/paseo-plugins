@@ -14,6 +14,10 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: [ "version-update:semver-major" ]
+      # The Paseo app provides these at runtime: change them by hand to match it.
+      - dependency-name: react
+      - dependency-name: react-native
+      - dependency-name: "@types/react"
   - package-ecosystem: github-actions
     directory: /
     schedule:
