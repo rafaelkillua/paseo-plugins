@@ -1,15 +1,17 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { openExternalUrl, useRpc, useWorkspace } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { CiState, Issue, PullRequest } from "../shared/github";
+import type { Issue, PullRequest } from "../shared/github";
 import { LIST_LIMIT, listRpc } from "../shared/github";
+import type { CiReport, CiReports } from "./ci-state";
+import { addCiReport, applyCiReports } from "./ci-state";
 import type { Selection } from "./dialogs";
 import { SelectionModal } from "./dialogs";
-import type { PluginTheme } from "./ui";
+import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
 	CI_LABELS,
@@ -84,7 +86,7 @@ function PrRow({
 				>
 					<Dot color={ciColor(theme, pr.ciState)} />
 					<Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>
-						CI ›
+						CI
 					</Text>
 				</Pressable>
 			) : null}
@@ -218,21 +220,31 @@ function Section({
 	theme,
 	title,
 	count,
+	total,
 	url,
 	error,
+	warning,
 	emptyText,
 	children,
 }: {
 	theme: PluginTheme;
 	title: string;
 	count: number;
+	/** `null` when the totals could not be read. */
+	total: number | null;
 	url: string;
 	error: string | null;
+	/** A partial failure, shown above the items. */
+	warning?: string | null;
 	emptyText: string;
 	children: ReactNode;
 }) {
 	const size = fontSize(theme);
-	const countLabel = count >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(count);
+	const capped = count >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(count);
+	const loaded =
+		total !== null && total > count ? `${total} · latest ${count}` : capped;
+	// A failed list has no count to show.
+	const countLabel = error ? "" : loaded;
 	return (
 		<View
 			style={{
@@ -275,6 +287,9 @@ function Section({
 						onPress={() => void openExternalUrl(url)}
 						style={hoverStyle(theme, {
 							alignSelf: "flex-start",
+							flexDirection: "row",
+							alignItems: "center",
+							gap: 4,
 							paddingHorizontal: 6,
 							paddingVertical: 2,
 							borderRadius: 6,
@@ -283,11 +298,21 @@ function Section({
 						<Text
 							style={{ color: theme.colors.foregroundMuted, fontSize: size.sm }}
 						>
-							Open on GitHub ↗
+							Open on GitHub
 						</Text>
+						<Icon
+							color={theme.colors.foregroundMuted}
+							name="ExternalLink"
+							size={size.sm}
+						/>
 					</Pressable>
 				) : null}
 			</View>
+			{warning ? (
+				<Note danger theme={theme}>
+					{warning}
+				</Note>
+			) : null}
 			<SectionBody
 				count={count}
 				emptyText={emptyText}
@@ -300,21 +325,61 @@ function Section({
 	);
 }
 
+function RepoTitle({
+	theme,
+	repo,
+}: {
+	theme: PluginTheme;
+	repo: { nameWithOwner: string; url: string } | null | undefined;
+}) {
+	const size = fontSize(theme);
+	const text = {
+		color: theme.colors.foreground,
+		fontSize: size.lg,
+		fontWeight: "600",
+	} as const;
+	if (!repo) {
+		return <Text style={text}>GitHub</Text>;
+	}
+	return (
+		<Pressable
+			accessibilityRole="link"
+			onPress={() => void openExternalUrl(repo.url)}
+			style={hoverStyle(theme, {
+				marginLeft: -6,
+				alignSelf: "flex-start",
+				flexDirection: "row",
+				alignItems: "center",
+				gap: 6,
+				paddingHorizontal: 6,
+				paddingVertical: 2,
+				borderRadius: 6,
+			})}
+		>
+			<Text style={[text, { flexShrink: 1 }]}>{repo.nameWithOwner}</Text>
+			<Icon
+				color={theme.colors.foreground}
+				name="ExternalLink"
+				size={size.lg}
+			/>
+		</Pressable>
+	);
+}
+
 function Lists({
 	theme,
 	layout,
-	workspaceId,
+	scope,
 }: {
 	theme: PluginTheme;
 	layout: PluginWorkspacePanelProps["layout"];
-	workspaceId: string;
+	scope: Scope;
 }) {
+	const { workspaceId } = scope;
 	const list = useRpc(listRpc);
-	const queryClient = useQueryClient();
 	const force = useRef(false);
-	const queryKey = ["github-list", workspaceId];
 	const query = useQuery({
-		queryKey,
+		queryKey: ["github-list", scope],
 		queryFn: () => {
 			const forced = force.current;
 			force.current = false;
@@ -326,20 +391,11 @@ function Lists({
 	const [width, setWidth] = useState(0);
 	const columns = width >= TWO_COLUMNS_MIN_WIDTH;
 	const size = fontSize(theme);
-	const { data } = query;
-	const repoUrl = data?.repo?.url ?? "";
+	const [reports, setReports] = useState<CiReports>({});
+	const data = query.data && applyCiReports(query.data, reports);
 
-	const setCiState = (number: number, ciState: CiState) =>
-		queryClient.setQueryData<typeof data>(queryKey, (old) =>
-			old
-				? {
-						...old,
-						prs: old.prs.map((pr) =>
-							pr.number === number ? { ...pr, ciState } : pr
-						),
-					}
-				: old
-		);
+	const reportCi = (report: CiReport) =>
+		setReports((old) => addCiReport(old, report));
 
 	return (
 		<View
@@ -352,38 +408,7 @@ function Lists({
 			>
 				<View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
 					<View style={{ flex: 1 }}>
-						{data?.repo ? (
-							<Pressable
-								accessibilityRole="link"
-								onPress={() => void openExternalUrl(repoUrl)}
-								style={hoverStyle(theme, {
-									alignSelf: "flex-start",
-									paddingHorizontal: 6,
-									paddingVertical: 2,
-									borderRadius: 6,
-								})}
-							>
-								<Text
-									style={{
-										color: theme.colors.foreground,
-										fontSize: size.lg,
-										fontWeight: "600",
-									}}
-								>
-									{data.repo.nameWithOwner} ↗
-								</Text>
-							</Pressable>
-						) : (
-							<Text
-								style={{
-									color: theme.colors.foreground,
-									fontSize: size.lg,
-									fontWeight: "600",
-								}}
-							>
-								GitHub
-							</Text>
-						)}
+						<RepoTitle repo={data?.repo} theme={theme} />
 						{data ? (
 							<Text
 								style={{
@@ -431,8 +456,14 @@ function Lists({
 								emptyText="No open pull requests."
 								error={data.prError}
 								theme={theme}
-								title="Pull Requests"
+								title="Pull requests"
+								total={data.prTotal}
 								url={`${data.repo.url}/pulls`}
+								warning={
+									data.runError
+										? `CI status unavailable: ${data.runError}`
+										: null
+								}
 							>
 								<Pages
 									items={data.prs}
@@ -457,6 +488,7 @@ function Lists({
 								error={data.issueError}
 								theme={theme}
 								title="Issues"
+								total={data.issueTotal}
 								url={`${data.repo.url}/issues`}
 							>
 								<Pages
@@ -479,17 +511,19 @@ function Lists({
 				) : null}
 			</ScrollView>
 			<SelectionModal
+				compact={layout.compact}
 				onChange={setSelection}
-				onCiState={setCiState}
+				onCiReport={reportCi}
+				scope={scope}
 				selection={selection}
 				theme={theme}
-				workspaceId={workspaceId}
 			/>
 		</View>
 	);
 }
 
 export function GitHubPanel({
+	host,
 	theme,
 	layout,
 	workspaceId,
@@ -501,10 +535,10 @@ export function GitHubPanel({
 	// Keyed by workspace and directory so an open dialog never carries over to another repository.
 	return directory ? (
 		<Lists
-			key={`${workspaceId}:${directory}`}
+			key={`${host.id}:${workspaceId}:${directory}`}
 			layout={layout}
+			scope={{ hostId: host.id, workspaceId, directory }}
 			theme={theme}
-			workspaceId={workspaceId}
 		/>
 	) : null;
 }

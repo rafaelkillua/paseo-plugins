@@ -74,7 +74,7 @@ const rawPr = {
 };
 
 const RUN_FIELDS =
-	"databaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
+	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
 const sentArgs = () =>
 	vi.mocked(execCommand).mock.calls.map(([, args]) => args.join(" "));
 
@@ -95,6 +95,7 @@ describe("gh calls", () => {
 		await list(workspaceId);
 		expect(sentArgs()).toEqual([
 			"repo view --json nameWithOwner,url",
+			"repo view --json issues,pullRequests",
 			"pr list --state open --limit 200 --json number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
 			"issue list --state open --limit 200 --json number,title,url,author,labels,updatedAt",
 			`run list --limit 200 --json ${RUN_FIELDS}`,
@@ -113,7 +114,7 @@ describe("gh calls", () => {
 		await getDetail({ workspaceId, kind: "pr", number: 7 }, context);
 		await getCi({ workspaceId, headSha: "abc" }, context);
 		expect(sentArgs()).toEqual([
-			"pr view 7 --json title,url,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles",
+			"pr view 7 --json title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles",
 			`run list --commit=abc --limit 100 --json ${RUN_FIELDS}`,
 			"run view 1 --json jobs",
 		]);
@@ -184,6 +185,27 @@ describe("CI state derivation", () => {
 		expect(prs[0]?.ciState).toBe("passed");
 	});
 
+	it("keeps two workflows with the same name and event apart", async () => {
+		const runs = [
+			run({
+				databaseId: 1,
+				workflowDatabaseId: 10,
+				event: "push",
+				conclusion: "failure",
+				createdAt: "2026-01-01T00:00:00Z",
+			}),
+			run({
+				databaseId: 2,
+				workflowDatabaseId: 20,
+				event: "push",
+				createdAt: "2026-01-02T00:00:00Z",
+			}),
+		];
+		fakeGh({ "pr list": [rawPr], "run list": runs });
+		expect((await list()).prs[0]?.ciState).toBe("failed");
+		expect((await ci()).runs).toHaveLength(2);
+	});
+
 	it("ignores a success of an older commit on the same branch", async () => {
 		fakeGh({ "pr list": [rawPr], "run list": [run({ headSha: "old" })] });
 		const { prs } = await list();
@@ -209,7 +231,12 @@ describe("CI state derivation", () => {
 describe("list mapping", () => {
 	it("maps pull requests, issues and labels", async () => {
 		fakeGh({
-			"repo view": { nameWithOwner: "o/r", url: "https://example.com/o/r" },
+			"repo view": {
+				nameWithOwner: "o/r",
+				url: "https://example.com/o/r",
+				issues: { totalCount: 941 },
+				pullRequests: { totalCount: 1192 },
+			},
 			"pr list": [rawPr],
 			"issue list": [
 				{
@@ -231,6 +258,7 @@ describe("list mapping", () => {
 			nameWithOwner: "o/r",
 			url: "https://example.com/o/r",
 		});
+		expect(result).toMatchObject({ prTotal: 1192, issueTotal: 941 });
 		expect(result.prs[0]).toMatchObject({
 			number: 7,
 			author: "octocat",
@@ -262,6 +290,41 @@ describe("list mapping", () => {
 		expect(result.issues).toEqual([]);
 	});
 
+	it("keeps the repository when the totals cannot be read", async () => {
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const command = args.join(" ");
+			if (command === "repo view --json issues,pullRequests") {
+				return Promise.reject(new Error("Resource not accessible"));
+			}
+			const stdout = command.startsWith("repo view")
+				? JSON.stringify({ nameWithOwner: "o/r", url: "u" })
+				: "[]";
+			return Promise.resolve({ stdout, stderr: "" } as never);
+		});
+		const result = await list();
+		expect(result.repo).toEqual({ nameWithOwner: "o/r", url: "u" });
+		expect(result.repoError).toBeNull();
+		expect(result).toMatchObject({ prTotal: null, issueTotal: null });
+	});
+
+	it("reports a failed run list and keeps the pull requests", async () => {
+		fakeGh({
+			"pr list": [rawPr],
+			"run list": Object.assign(new Error("Command failed"), {
+				stderr: "HTTP 403\n",
+			}),
+		});
+		const result = await list();
+		expect(result.runError).toBe("HTTP 403");
+		expect(result.prError).toBeNull();
+		expect(result.prs).toHaveLength(1);
+	});
+
+	it("rejects the CI request when the run list fails", async () => {
+		fakeGh({ "run list": new Error("boom") });
+		await expect(ci()).rejects.toThrow("boom");
+	});
+
 	it("truncates a long description", async () => {
 		fakeGh({ "issue view": { body: "a".repeat(40_001) } });
 		const detail = await getDetail(
@@ -275,9 +338,27 @@ describe("list mapping", () => {
 	});
 });
 
+describe("run read time", () => {
+	it("stamps the run list before the slow job lookups", async () => {
+		vi.useFakeTimers({ now: 1000 });
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const isView = args[1] === "view";
+			if (isView) {
+				vi.setSystemTime(9000);
+			}
+			return Promise.resolve({
+				stdout: JSON.stringify(isView ? { jobs: [] } : [run()]),
+				stderr: "",
+			} as never);
+		});
+		const result = await ci();
+		expect(result).toMatchObject({ runsReadAt: 1000, updatedAt: 9000 });
+	});
+});
+
 describe("caching", () => {
 	const calls = () => vi.mocked(execCommand).mock.calls.length;
-	const CALLS_PER_LIST = 4;
+	const CALLS_PER_LIST = 5;
 
 	it("reuses a result for 30 seconds, then reads again", async () => {
 		vi.useFakeTimers({ now: 0 });
@@ -375,6 +456,7 @@ describe("workflow runs", () => {
 
 		fakeGh({ "run list": [run()], "run view": new Error("boom") });
 		const failed = await ci();
-		expect(failed.runs[0]?.jobs).toEqual([]);
+		expect(failed.ciState).toBe("passed");
+		expect(failed.runs[0]).toMatchObject({ jobs: [], jobsError: "boom" });
 	});
 });

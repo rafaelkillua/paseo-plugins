@@ -1,4 +1,5 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import type { PressableStateCallbackType, ViewStyle } from "react-native";
 import { Pressable, Text, View } from "react-native";
@@ -6,12 +7,20 @@ import type { CiState, Label } from "../shared/github";
 
 export type PluginTheme = PluginWorkspacePanelProps["theme"];
 
+/** What a query reads: the same workspace id on another host or directory is another repository. */
+export interface Scope {
+	directory: string;
+	hostId: string;
+	workspaceId: string;
+}
+
+/** Shown only on pull requests that have runs. */
 export const CI_LABELS: Record<CiState, string> = {
 	passed: "CI passing",
 	running: "CI running",
 	failed: "CI failing",
-	skipped: "Skipped",
-	none: "No CI",
+	skipped: "CI skipped",
+	none: "CI skipped or unknown",
 };
 
 export function fontSize(theme: PluginTheme) {
@@ -108,20 +117,30 @@ export function Note({
 export function Button({
 	theme,
 	label,
+	icon,
+	accessibilityLabel,
 	onPress,
 	disabled,
 }: {
 	theme: PluginTheme;
-	label: string;
+	label?: string;
+	/** Lucide name, drawn after the label. */
+	icon?: string;
+	accessibilityLabel?: string;
 	onPress: () => void;
 	disabled?: boolean;
 }) {
+	const size = fontSize(theme).sm;
 	return (
 		<Pressable
+			accessibilityLabel={accessibilityLabel}
 			accessibilityRole="button"
 			disabled={disabled}
 			onPress={onPress}
 			style={hoverStyle(theme, {
+				flexDirection: "row",
+				alignItems: "center",
+				gap: 4,
 				paddingHorizontal: 10,
 				paddingVertical: 5,
 				borderRadius: 6,
@@ -130,11 +149,14 @@ export function Button({
 				opacity: disabled ? 0.5 : 1,
 			})}
 		>
-			<Text
-				style={{ color: theme.colors.foreground, fontSize: fontSize(theme).sm }}
-			>
-				{label}
-			</Text>
+			{label ? (
+				<Text style={{ color: theme.colors.foreground, fontSize: size }}>
+					{label}
+				</Text>
+			) : null}
+			{icon ? (
+				<Icon color={theme.colors.foreground} name={icon} size={size + 2} />
+			) : null}
 		</Pressable>
 	);
 }

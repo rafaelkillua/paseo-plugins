@@ -57,8 +57,14 @@ export const listRpc = defineRpc({
 		repoError: z.string().nullable(),
 		prs: z.array(pr),
 		issues: z.array(issue),
+		/** Open items in the repository; the lists stop at `LIST_LIMIT`. */
+		prTotal: z.number().nullable(),
+		issueTotal: z.number().nullable(),
+		runsReadAt: z.number(),
 		prError: z.string().nullable(),
 		issueError: z.string().nullable(),
+		/** Set when the workflow runs could not be read, so no CI state is known. */
+		runError: z.string().nullable(),
 	}),
 });
 
@@ -71,7 +77,6 @@ export const detailRpc = defineRpc({
 	}),
 	output: z.object({
 		title: z.string(),
-		url: z.string(),
 		body: z.string(),
 		author: z.string(),
 		labels: z.array(label),
@@ -95,8 +100,11 @@ export const ciRpc = defineRpc({
 	}),
 	output: z.object({
 		updatedAt: z.number(),
+		runsReadAt: z.number(),
 		ciState,
-		runs: z.array(run.extend({ jobs: z.array(job) })),
+		runs: z.array(
+			run.extend({ jobs: z.array(job), jobsError: z.string().nullable() })
+		),
 	}),
 });
 
