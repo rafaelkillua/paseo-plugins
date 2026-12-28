@@ -340,7 +340,7 @@ describe("list mapping", () => {
 
 describe("caching", () => {
 	const calls = () => vi.mocked(execCommand).mock.calls.length;
-	const CALLS_PER_LIST = 4;
+	const CALLS_PER_LIST = 5;
 
 	it("reuses a result for 30 seconds, then reads again", async () => {
 		vi.useFakeTimers({ now: 0 });

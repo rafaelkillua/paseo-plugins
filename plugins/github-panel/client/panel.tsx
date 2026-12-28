@@ -239,8 +239,9 @@ function Section({
 	children: ReactNode;
 }) {
 	const size = fontSize(theme);
-	const countLabel =
-		total > count ? `${total} · latest ${count}` : String(count);
+	const loaded = total > count ? `${total} · latest ${count}` : String(count);
+	// A failed list has no count to show.
+	const countLabel = error ? "" : loaded;
 	return (
 		<View
 			style={{
@@ -275,7 +276,7 @@ function Section({
 						fontSize: size.sm,
 					}}
 				>
-					{error ? "" : countLabel}
+					{countLabel}
 				</Text>
 				{url ? (
 					<Pressable
