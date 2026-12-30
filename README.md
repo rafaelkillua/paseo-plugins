@@ -5,6 +5,7 @@ Plugins for [Paseo](https://paseo.sh).
 | Plugin                                           | What it does                                                                         |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | [github-panel](plugins/github-panel/OVERVIEW.md) | Open pull requests, issues and CI status for each workspace's repository. Read-only. |
+| [vercel-usage](plugins/vercel-usage/OVERVIEW.md) | Vercel AI Gateway Token Pass limits and credits in Paseo Usage.                      |
 
 ![GitHub panel showing pull requests and issues](plugins/github-panel/assets/panel.png)
 
