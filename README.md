@@ -7,6 +7,10 @@ Plugins for [Paseo](https://paseo.sh).
 | [github-panel](plugins/github-panel/OVERVIEW.md) | Open pull requests, issues and CI status for each workspace's repository. Read-only. |
 | [vercel-usage](plugins/vercel-usage/OVERVIEW.md) | Vercel AI Gateway Token Pass limits and credits in Paseo Usage.                      |
 
+## github-panel
+
+It opens as a workspace tab or in the Explorer, titled "Github Issues, PRs and CI".
+
 ![GitHub panel showing pull requests and issues](plugins/github-panel/assets/panel.png)
 
 <details>
@@ -20,10 +24,6 @@ Plugins for [Paseo](https://paseo.sh).
 
 </details>
 
-## github-panel
-
-It opens as a workspace tab or in the Explorer, titled "Github Issues, PRs and CI".
-
 ### Requirements
 
 - Paseo 0.22.4 or newer.
@@ -33,6 +33,25 @@ It opens as a workspace tab or in the Explorer, titled "Github Issues, PRs and C
 
 ```sh
 paseo plugin add git:rafaelkillua/paseo-plugins:plugins/github-panel
+```
+
+Paseo plugins are trusted code: they run without a sandbox on the daemon machine. Read the source before you install one.
+
+## vercel-usage
+
+Adds a Vercel AI Gateway card to Paseo Usage, with the Token Pass 5-hour window and monthly allowance, what is left of the pass, and the team credit balance. It runs no model, so it uses no tokens. [More details](plugins/vercel-usage/OVERVIEW.md).
+
+![Vercel AI Gateway card in Paseo Usage, with the app set to Portuguese](plugins/vercel-usage/assets/usage.png)
+
+### Requirements
+
+- Paseo 0.22.4 or newer.
+- An AI Gateway key on the daemon machine: Pi's login, or `AI_GATEWAY_API_KEY`.
+
+### Install
+
+```sh
+paseo plugin add git:rafaelkillua/paseo-plugins:plugins/vercel-usage
 ```
 
 Paseo plugins are trusted code: they run without a sandbox on the daemon machine. Read the source before you install one.
@@ -48,7 +67,7 @@ npm run verify   # lint, typecheck, tests, link check
 
 `npm ci` sets `core.hooksPath` to `.githooks`, which rejects pushes to `main`. It does so only when this folder is the root of its Git work tree and no `core.hooksPath` is set already.
 
-To try a local change, install the folder: `paseo plugin add ./plugins/github-panel`.
+To try a local change, install the folder: `paseo plugin add ./plugins/<name>`.
 
 ## License
 
