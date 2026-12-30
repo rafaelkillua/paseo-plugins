@@ -1,0 +1,29 @@
+{
+  "name": "vercel-usage",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "author": "rafaelkillua",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.server.ts",
+    "server/",
+    "assets/"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.22.4",
+    "@types/node": "^22.19.0",
+    "@types/react": "~19.2.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "zod": "^4.4.3"
+  },
+  "engines": {
+    "node": "^22.22.2 || >=24.15.0"
+  }
+}

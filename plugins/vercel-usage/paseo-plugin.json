@@ -1,0 +1,8 @@
+{
+  "id": "vercel-usage",
+  "name": "Vercel Usage",
+  "description": "Vercel AI Gateway Token Pass limits and credit balance in Paseo Usage.",
+  "requirements": {
+    "paseo": ">=0.22.4"
+  }
+}
