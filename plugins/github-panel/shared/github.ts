@@ -2,7 +2,36 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 const ciState = z.enum(["passed", "running", "failed", "skipped", "none"]);
+const kind = z.enum(["pr", "issue"]);
 const label = z.object({ name: z.string(), color: z.string() });
+
+/** Identifies a GitHub repository across hosts and owners. */
+export const repositoryRef = z.object({
+	hostname: z.string().min(1),
+	nameWithOwner: z.string().min(1),
+});
+
+export function repositoryKey(repository: {
+	hostname: string;
+	nameWithOwner: string;
+}): string {
+	return `${repository.hostname.toLowerCase()}/${repository.nameWithOwner.toLowerCase()}`;
+}
+
+const comment = z.object({
+	id: z.string(),
+	databaseId: z.number().int().positive(),
+	author: z.string(),
+	body: z.string(),
+	/** Full body sent to the editor when the display body was truncated. */
+	editBody: z.string().nullable(),
+	createdAt: z.string(),
+	url: z.string(),
+	isMinimized: z.boolean(),
+	minimizedReason: z.string().nullable(),
+	canEdit: z.boolean(),
+	canDelete: z.boolean(),
+});
 
 const run = z.object({
 	id: z.number(),
@@ -48,12 +77,24 @@ const pr = z.object({
 /** Maximum number of open pull requests or issues that each list returns. */
 export const LIST_LIMIT = 200;
 
+/** Maximum number of conversation comments that the detail dialog reads. */
+export const COMMENT_LIMIT = 100;
+
+/** GitHub's maximum comment length in characters. */
+export const MAX_COMMENT_CHARS = 65_536;
+
 export const listRpc = defineRpc({
 	name: "github.list",
 	input: z.object({ workspaceId: z.string().min(1), force: z.boolean() }),
 	output: z.object({
 		updatedAt: z.number(),
-		repo: z.object({ nameWithOwner: z.string(), url: z.string() }).nullable(),
+		repo: z
+			.object({
+				hostname: z.string(),
+				nameWithOwner: z.string(),
+				url: z.string(),
+			})
+			.nullable(),
 		repoError: z.string().nullable(),
 		prs: z.array(pr),
 		issues: z.array(issue),
@@ -68,13 +109,15 @@ export const listRpc = defineRpc({
 	}),
 });
 
+const itemRef = z.object({
+	workspaceId: z.string().min(1),
+	kind,
+	number: z.number().int().positive(),
+});
+
 export const detailRpc = defineRpc({
 	name: "github.detail",
-	input: z.object({
-		workspaceId: z.string().min(1),
-		kind: z.enum(["pr", "issue"]),
-		number: z.number().int().positive(),
-	}),
+	input: itemRef,
 	output: z.object({
 		title: z.string(),
 		body: z.string(),
@@ -108,6 +151,45 @@ export const ciRpc = defineRpc({
 	}),
 });
 
+export const commentsRpc = defineRpc({
+	name: "github.comments",
+	input: itemRef,
+	output: z.object({ comments: z.array(comment) }),
+});
+
+export const addCommentRpc = defineRpc({
+	name: "github.comment",
+	input: itemRef.extend({
+		repository: repositoryRef,
+		body: z.string().min(1).max(MAX_COMMENT_CHARS),
+	}),
+	output: z.object({ url: z.string() }),
+});
+
+export const editCommentRpc = defineRpc({
+	name: "github.comment.edit",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+		commentId: z.number().int().positive(),
+		body: z.string().min(1).max(MAX_COMMENT_CHARS),
+	}),
+	output: z.object({ url: z.string() }),
+});
+
+export const deleteCommentRpc = defineRpc({
+	name: "github.comment.delete",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+		commentId: z.number().int().positive(),
+	}),
+	output: z.object({}),
+});
+
+export type Kind = z.infer<typeof kind>;
+export type Comment = z.infer<typeof comment>;
+export type RepositoryRef = z.infer<typeof repositoryRef>;
 export type CiState = z.infer<typeof ciState>;
 export type Label = z.infer<typeof label>;
 export type PullRequest = z.infer<typeof pr>;

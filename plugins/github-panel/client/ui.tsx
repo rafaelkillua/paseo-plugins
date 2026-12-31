@@ -1,6 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
+import { useState } from "react";
 import type { PressableStateCallbackType, ViewStyle } from "react-native";
 import { Pressable, Text, View } from "react-native";
 import type { CiState, Label } from "../shared/github";
@@ -121,6 +122,7 @@ export function Button({
 	accessibilityLabel,
 	onPress,
 	disabled,
+	danger,
 }: {
 	theme: PluginTheme;
 	label?: string;
@@ -129,8 +131,10 @@ export function Button({
 	accessibilityLabel?: string;
 	onPress: () => void;
 	disabled?: boolean;
+	danger?: boolean;
 }) {
 	const size = fontSize(theme).sm;
+	const color = danger ? theme.colors.statusDanger : theme.colors.foreground;
 	return (
 		<Pressable
 			accessibilityLabel={accessibilityLabel}
@@ -145,19 +149,99 @@ export function Button({
 				paddingVertical: 5,
 				borderRadius: 6,
 				borderWidth: 1,
-				borderColor: theme.colors.surface2,
+				borderColor: danger ? theme.colors.statusDanger : theme.colors.surface2,
 				opacity: disabled ? 0.5 : 1,
 			})}
 		>
-			{label ? (
-				<Text style={{ color: theme.colors.foreground, fontSize: size }}>
-					{label}
-				</Text>
-			) : null}
-			{icon ? (
-				<Icon color={theme.colors.foreground} name={icon} size={size + 2} />
-			) : null}
+			{label ? <Text style={{ color, fontSize: size }}>{label}</Text> : null}
+			{icon ? <Icon color={color} name={icon} size={size + 2} /> : null}
 		</Pressable>
+	);
+}
+
+export function IconButton({
+	theme,
+	icon,
+	tooltip,
+	tooltipAlign = "right",
+	onPress,
+	disabled,
+	danger,
+}: {
+	theme: PluginTheme;
+	/** Lucide name. */
+	icon: string;
+	/** Tooltip and accessible name. */
+	tooltip: string;
+	/** Which button edge the tooltip is anchored to. */
+	tooltipAlign?: "left" | "right";
+	onPress: () => void;
+	disabled?: boolean;
+	danger?: boolean;
+}) {
+	const [showTooltip, setShowTooltip] = useState(false);
+	const size = fontSize(theme).sm;
+	const color = danger
+		? theme.colors.statusDanger
+		: theme.colors.foregroundMuted;
+	return (
+		<View style={{ position: "relative", zIndex: showTooltip ? 20 : 1 }}>
+			<Pressable
+				accessibilityLabel={tooltip}
+				accessibilityRole="button"
+				disabled={disabled}
+				onBlur={() => setShowTooltip(false)}
+				onFocus={() => setShowTooltip(true)}
+				onHoverIn={() => setShowTooltip(true)}
+				onHoverOut={() => setShowTooltip(false)}
+				onPress={() => {
+					setShowTooltip(false);
+					onPress();
+				}}
+				style={hoverStyle(theme, {
+					width: 28,
+					height: 28,
+					alignItems: "center",
+					justifyContent: "center",
+					borderRadius: 6,
+					opacity: disabled ? 0.4 : 1,
+				})}
+			>
+				<Icon color={color} name={icon} size={size + 2} />
+			</Pressable>
+			{showTooltip && !disabled ? (
+				<View
+					pointerEvents="none"
+					style={{
+						position: "absolute",
+						top: 30,
+						left: tooltipAlign === "left" ? 0 : undefined,
+						right: tooltipAlign === "right" ? 0 : undefined,
+						width: 200,
+						alignItems: tooltipAlign === "left" ? "flex-start" : "flex-end",
+						zIndex: 20,
+					}}
+				>
+					<View
+						style={{
+							maxWidth: 200,
+							paddingHorizontal: 8,
+							paddingVertical: 4,
+							borderWidth: 1,
+							borderColor: theme.colors.surface2,
+							borderRadius: 6,
+							backgroundColor: theme.colors.surface1,
+						}}
+					>
+						<Text
+							style={{ color: theme.colors.foreground, fontSize: size - 1 }}
+						>
+							{tooltip}
+						</Text>
+					</View>
+				</View>
+			) : null}
+		</View>
 	);
 }
 

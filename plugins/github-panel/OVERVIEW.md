@@ -1,28 +1,33 @@
 # GitHub Panel
 
-A read-only view of the GitHub repository behind each workspace: open pull requests, open issues and CI status. It opens as a workspace tab or in the Explorer, with the title "Github Issues, PRs and CI".
+A view of the GitHub repository behind each workspace: open pull requests, open issues, CI status and comments. It opens as a workspace tab or in the Explorer, with the title "Github Issues, PRs and CI".
 
 ## What it does
 
 - Lists open pull requests and issues, 10 per page, with author, labels and last update.
 - Shows the CI state of each pull request, then the workflow runs and jobs with duration and current step.
 - Shows the description of a pull request or issue, with a link to open it on GitHub.
+- Shows the latest conversation comments on a pull request or issue, oldest first, marks minimized comments, and lets you post a new comment, edit one you can edit on GitHub, or delete one you can delete on GitHub.
 
 ## Setup
 
-The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authenticated. The workspace directory must be a GitHub repository that `gh` can read.
+The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authenticated. The workspace directory must be a GitHub repository that `gh` can read. Posting, editing or deleting a comment also needs a `gh` token with write permission on the repository's issues and pull requests.
 
 ## What it runs
 
 - `gh` on the daemon machine, inside the directory of the workspace, which the server resolves itself from the workspace id. It ignores `GH_REPO`.
-- Read commands only: `repo view`, `pr list`, `pr view`, `issue list`, `issue view`, `run list`, `run view`.
+- Read commands: `repo view`, `pr list`, `pr view`, `issue list`, `issue view`, `run list`, `run view`, and `api graphql --hostname <host>` to read the last 100 conversation comments with `comments(last: 100)`, including the comment's REST id (`fullDatabaseId`, falling back to `databaseId`/`id`) and whether the viewer can edit or delete each comment.
+- Write commands: `pr comment --body-file -` or `issue comment --body-file -` to post a comment; `api --hostname <host> --method PATCH repos/<owner>/<repo>/issues/comments/<id> --input -` to edit a comment the viewer can edit, with the body on stdin; and `api --hostname <host> --method DELETE repos/<owner>/<repo>/issues/comments/<id>` to delete a comment the viewer can delete, after confirmation. Other write actions (merge, editing an issue or pull request, close, rerun) remain out of scope (see [ADR 0002](../../docs/adr/0002-comments-through-host-gh.md), [ADR 0003](../../docs/adr/0003-edit-comments-through-host-gh.md) and [ADR 0004](../../docs/adr/0004-delete-comments-through-host-gh.md)).
 - An automatic refresh of the CI dialog every 30 seconds while it is open.
 - Nothing is stored on disk.
 
 ## Limits
 
 - The pull request and issue lists stop at 200 open items each. The section count then shows the real total and how many are loaded.
-- Long descriptions are truncated.
+- Long descriptions and comments are truncated at 40,000 characters for display. A comment the viewer can edit is sent in full to the editor, so saving it does not overwrite the rest with truncated text.
+- The detail dialog reads the latest 100 conversation comments in one GraphQL request. Pull request reviews and inline diff comments are not shown.
+- Comments that GitHub minimized (for example spam, abuse or outdated) are collapsed until you choose to show them.
 - CI state counts only runs of the head commit. The list reads the 200 most recent runs of the repository, so an older pull request can show no CI badge.
 - The CI dialog reads up to 100 runs of the commit and shows 8 workflows, with 25 jobs each.
 - Lists are cached in memory for 30 seconds, for at most 50 directories. Descriptions and CI details are not cached on the server.
+- Comment drafts and failed submission state are kept in memory for at most 50 items, oldest dropped first. Pending submissions are never evicted.

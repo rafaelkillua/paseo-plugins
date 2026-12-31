@@ -10,10 +10,19 @@ import {
 	Text,
 	View,
 } from "react-native";
-import type { Issue, PullRequest } from "../shared/github";
+import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
 import { ciRpc, detailRpc } from "../shared/github";
 import { useAutoRefresh } from "./auto-refresh";
 import type { CiReport } from "./ci-state";
+import { useCommentActions } from "./comment-actions";
+import type {
+	CommentDeleteInput,
+	CommentEditInput,
+	CommentInput,
+} from "./comments";
+import { Comments } from "./comments";
+import type { CommentTarget } from "./query-keys";
+import { githubCiKey, githubDetailKey } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
@@ -61,16 +70,30 @@ function DetailDialog({
 	scope,
 	selection,
 	onShowCi,
+	comment,
+	edit,
+	deletion,
+	repository,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	selection: Selection;
 	onShowCi: () => void;
+	comment: CommentInput;
+	edit: CommentEditInput;
+	deletion: CommentDeleteInput;
+	repository: RepositoryRef;
 }) {
 	const detail = useRpc(detailRpc);
 	const { number, url } = selection.item;
+	const target: CommentTarget = {
+		scope,
+		kind: selection.kind,
+		number,
+		repository,
+	};
 	const query = useQuery({
-		queryKey: ["github-detail", scope, selection.kind, number],
+		queryKey: githubDetailKey(target),
 		queryFn: () =>
 			detail({ workspaceId: scope.workspaceId, kind: selection.kind, number }),
 	});
@@ -134,6 +157,13 @@ function DetailDialog({
 				) : null}
 			</View>
 			<Description body={data?.body} error={query.error} theme={theme} />
+			<Comments
+				comment={comment}
+				edit={edit}
+				remove={deletion}
+				target={target}
+				theme={theme}
+			/>
 		</>
 	);
 }
@@ -147,15 +177,22 @@ function CiDialog({
 	scope,
 	pr,
 	onReport,
+	repository,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	pr: PullRequest;
 	onReport: (report: CiReport) => void;
+	repository: RepositoryRef;
 }) {
 	const ci = useRpc(ciRpc);
 	const query = useQuery({
-		queryKey: ["github-ci", scope, pr.number, pr.headSha],
+		queryKey: githubCiKey({
+			scope,
+			repository,
+			number: pr.number,
+			headSha: pr.headSha,
+		}),
 		queryFn: () => ci({ workspaceId: scope.workspaceId, headSha: pr.headSha }),
 		staleTime: 0,
 	});
@@ -332,18 +369,27 @@ function DialogBody({
 	selection,
 	onChange,
 	onCiReport,
+	comment,
+	edit,
+	deletion,
+	repository,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	selection: Selection;
 	onChange: (selection: Selection | null) => void;
 	onCiReport: (report: CiReport) => void;
+	comment: CommentInput;
+	edit: CommentEditInput;
+	deletion: CommentDeleteInput;
+	repository: RepositoryRef;
 }) {
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
 			<CiDialog
 				onReport={onCiReport}
 				pr={selection.item}
+				repository={repository}
 				scope={scope}
 				theme={theme}
 			/>
@@ -351,11 +397,15 @@ function DialogBody({
 	}
 	return (
 		<DetailDialog
+			comment={comment}
+			deletion={deletion}
+			edit={edit}
 			onShowCi={() => {
 				if (selection.kind === "pr") {
 					onChange({ ...selection, view: "ci" });
 				}
 			}}
+			repository={repository}
 			scope={scope}
 			selection={selection}
 			theme={theme}
@@ -393,7 +443,18 @@ function Dialog({
 				open={open}
 				title={title}
 			>
-				<Modal.Content>{children}</Modal.Content>
+				<Modal.Content
+					contentContainerStyle={{ padding: 0, gap: 0 }}
+					scrollable={false}
+				>
+					<ScrollView
+						contentContainerStyle={{ padding: 24, gap: 16 }}
+						keyboardShouldPersistTaps="handled"
+						style={{ flex: 1 }}
+					>
+						{children}
+					</ScrollView>
+				</Modal.Content>
 			</Modal>
 		);
 	}
@@ -461,6 +522,7 @@ function Dialog({
 					</View>
 					<ScrollView
 						contentContainerStyle={{ padding: 24, gap: 16 }}
+						keyboardShouldPersistTaps="handled"
 						style={{ flex: 1 }}
 					>
 						{children}
@@ -478,6 +540,7 @@ export function SelectionModal({
 	selection,
 	onChange,
 	onCiReport,
+	repository,
 }: {
 	theme: PluginTheme;
 	compact: boolean;
@@ -485,7 +548,17 @@ export function SelectionModal({
 	selection: Selection | null;
 	onChange: (selection: Selection | null) => void;
 	onCiReport: (report: CiReport) => void;
+	repository: RepositoryRef;
 }) {
+	const target: CommentTarget | null = selection
+		? {
+				scope,
+				kind: selection.kind,
+				number: selection.item.number,
+				repository,
+			}
+		: null;
+	const { comment, deletion, edit } = useCommentActions(target);
 	return (
 		<Dialog
 			compact={compact}
@@ -496,8 +569,12 @@ export function SelectionModal({
 		>
 			{selection ? (
 				<DialogBody
+					comment={comment}
+					deletion={deletion}
+					edit={edit}
 					onChange={onChange}
 					onCiReport={onCiReport}
+					repository={repository}
 					scope={scope}
 					selection={selection}
 					theme={theme}
