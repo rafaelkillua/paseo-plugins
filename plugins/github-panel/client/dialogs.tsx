@@ -10,7 +10,7 @@ import {
 	Text,
 	View,
 } from "react-native";
-import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
+import type { PullRequest, RepositoryRef } from "../shared/github";
 import { ciRpc } from "../shared/github";
 import { useAutoRefresh } from "./auto-refresh";
 import type { CiReport } from "./ci-state";
@@ -22,6 +22,9 @@ import type {
 } from "./comments";
 import { Comments } from "./comments";
 import { useDetailQuery } from "./detail-query";
+import { DiffDialog } from "./diff";
+import type { Selection } from "./diff-state";
+import { isDiffView, showView, toggleFile } from "./diff-state";
 import type { MergeAction } from "./merge";
 import { ActionRow, MergeConfirmation, useMergeAction } from "./merge";
 import type { CommentTarget } from "./query-keys";
@@ -37,10 +40,6 @@ import {
 	LabelChip,
 	Note,
 } from "./ui";
-
-export type Selection =
-	| { kind: "pr"; item: PullRequest; view: "detail" | "ci" }
-	| { kind: "issue"; item: Issue };
 
 function Description({
 	theme,
@@ -73,6 +72,7 @@ function DetailDialog({
 	scope,
 	selection,
 	onShowCi,
+	onShowDiff,
 	comment,
 	edit,
 	deletion,
@@ -83,6 +83,7 @@ function DetailDialog({
 	scope: Scope;
 	selection: Selection;
 	onShowCi: () => void;
+	onShowDiff: () => void;
 	comment: CommentInput;
 	edit: CommentEditInput;
 	deletion: CommentDeleteInput;
@@ -170,12 +171,20 @@ function DetailDialog({
 					theme={theme}
 				/>
 				{selection.kind === "pr" ? (
-					<Button
-						icon="Activity"
-						label="View CI"
-						onPress={onShowCi}
-						theme={theme}
-					/>
+					<>
+						<Button
+							icon="FileDiff"
+							label="View diff"
+							onPress={onShowDiff}
+							theme={theme}
+						/>
+						<Button
+							icon="Activity"
+							label="View CI"
+							onPress={onShowCi}
+							theme={theme}
+						/>
+					</>
 				) : null}
 			</ActionRow>
 			<Description body={data?.body} error={query.error} theme={theme} />
@@ -419,6 +428,19 @@ function DialogBody({
 			/>
 		);
 	}
+	if (isDiffView(selection)) {
+		return (
+			<DiffDialog
+				key={`${selection.item.number}:${selection.item.headSha}`}
+				onBack={() => onChange(showView(selection, "detail"))}
+				onToggleFile={(filename) => onChange(toggleFile(selection, filename))}
+				repository={repository}
+				scope={scope}
+				selection={selection}
+				theme={theme}
+			/>
+		);
+	}
 	return (
 		<DetailDialog
 			comment={comment}
@@ -427,7 +449,12 @@ function DialogBody({
 			mergeAction={mergeAction}
 			onShowCi={() => {
 				if (selection.kind === "pr") {
-					onChange({ ...selection, view: "ci" });
+					onChange(showView(selection, "ci"));
+				}
+			}}
+			onShowDiff={() => {
+				if (selection.kind === "pr") {
+					onChange(showView(selection, "diff"));
 				}
 			}}
 			repository={repository}

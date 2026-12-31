@@ -10,8 +10,8 @@ import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
 import { LIST_LIMIT, listRpc, repositoryKey } from "../shared/github";
 import type { CiReport, CiReports } from "./ci-state";
 import { addCiReport, applyCiReports } from "./ci-state";
-import type { Selection } from "./dialogs";
 import { SelectionModal } from "./dialogs";
+import type { Selection } from "./diff-state";
 import { githubListKey } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {

@@ -94,6 +94,12 @@ export const LIST_LIMIT = 200;
 /** Maximum number of conversation comments that the detail dialog reads. */
 export const COMMENT_LIMIT = 100;
 
+/** Maximum number of files that the pull request diff view reads. */
+export const MAX_DIFF_FILES = 100;
+
+/** Maximum number of patch lines returned per file in the diff view. */
+export const MAX_DIFF_LINES = 500;
+
 /** GitHub's maximum comment length in characters. */
 export const MAX_COMMENT_CHARS = 65_536;
 
@@ -217,6 +223,47 @@ export const mergeRpc = defineRpc({
 	output: z.object({}),
 });
 
+const diffFileStatus = z.enum([
+	"added",
+	"removed",
+	"modified",
+	"renamed",
+	"copied",
+	"changed",
+	"unchanged",
+]);
+
+const diffFile = z.object({
+	filename: z.string(),
+	previousFilename: z.string().nullable(),
+	status: diffFileStatus,
+	additions: z.number(),
+	deletions: z.number(),
+	patch: z.string().nullable(),
+	patchCut: z.boolean(),
+	url: z.string(),
+});
+
+export const diffRpc = defineRpc({
+	name: "github.diff",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+		number: z.number().int().positive(),
+		headSha: z.string().regex(COMMIT_SHA_PATTERN),
+	}),
+	output: z.object({
+		files: z.array(diffFile),
+		totalFiles: z.number(),
+		additions: z.number(),
+		deletions: z.number(),
+		filesCut: z.boolean(),
+		url: z.string(),
+	}),
+});
+
+export type DiffFileStatus = z.infer<typeof diffFileStatus>;
+export type DiffFile = z.infer<typeof diffFile>;
 export type MergeMethod = z.infer<typeof mergeMethod>;
 export type MergeInfo = z.infer<typeof mergeInfo>;
 export type Kind = z.infer<typeof kind>;

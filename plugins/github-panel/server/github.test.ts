@@ -6,7 +6,12 @@ import {
 	terminateProcess,
 } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMMENT_LIMIT, MAX_COMMENT_CHARS } from "../shared/github";
+import {
+	COMMENT_LIMIT,
+	MAX_COMMENT_CHARS,
+	MAX_DIFF_FILES,
+	MAX_DIFF_LINES,
+} from "../shared/github";
 import {
 	addComment,
 	deleteComment,
@@ -14,6 +19,7 @@ import {
 	getCi,
 	getComments,
 	getDetail,
+	getDiff,
 	listGitHub,
 	mergePullRequest,
 } from "./github";
@@ -1583,5 +1589,337 @@ describe("merge", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("pull request diff", () => {
+	const sha = "a".repeat(40);
+	const otherSha = "b".repeat(40);
+	const diffInput = (
+		workspaceId = nextWorkspace(),
+		overrides: Partial<Parameters<typeof getDiff>[0]> = {}
+	) => ({
+		workspaceId,
+		repository,
+		number: 7,
+		headSha: sha,
+		...overrides,
+	});
+
+	it("reads pull request files, summary, statuses and missing patches", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 12,
+				deletions: 3,
+				changedFiles: 3,
+				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: sha,
+			},
+			"api --hostname": [
+				{
+					filename: "src/app.ts",
+					status: "modified",
+					additions: 10,
+					deletions: 3,
+					patch: "@@ -1,3 +1,4 @@\n line\n+added",
+					blob_url: "https://ghe.example.com/o/r/blob/abc/src/app.ts",
+				},
+				{
+					filename: "src/new.ts",
+					previous_filename: "src/old.ts",
+					status: "renamed",
+					additions: 2,
+					deletions: 0,
+					patch: "@@ -1 +1,2 @@\n same\n+extra",
+					blob_url: "https://ghe.example.com/o/r/blob/abc/src/new.ts",
+				},
+				{
+					filename: "assets/logo.png",
+					status: "added",
+					additions: 0,
+					deletions: 0,
+					blob_url: "https://ghe.example.com/o/r/blob/abc/assets/logo.png",
+				},
+			],
+		});
+
+		const result = await getDiff(diffInput(), context);
+
+		expect(result).toEqual({
+			totalFiles: 3,
+			additions: 12,
+			deletions: 3,
+			filesCut: false,
+			url: "https://ghe.example.com/o/r/pull/7",
+			files: [
+				{
+					filename: "src/app.ts",
+					previousFilename: null,
+					status: "modified",
+					additions: 10,
+					deletions: 3,
+					patch: "@@ -1,3 +1,4 @@\n line\n+added",
+					patchCut: false,
+					url: "https://ghe.example.com/o/r/blob/abc/src/app.ts",
+				},
+				{
+					filename: "src/new.ts",
+					previousFilename: "src/old.ts",
+					status: "renamed",
+					additions: 2,
+					deletions: 0,
+					patch: "@@ -1 +1,2 @@\n same\n+extra",
+					patchCut: false,
+					url: "https://ghe.example.com/o/r/blob/abc/src/new.ts",
+				},
+				{
+					filename: "assets/logo.png",
+					previousFilename: null,
+					status: "added",
+					additions: 0,
+					deletions: 0,
+					patch: null,
+					patchCut: false,
+					url: "https://ghe.example.com/o/r/blob/abc/assets/logo.png",
+				},
+			],
+		});
+		expect(sentArgs()).toContain(
+			`api --hostname ghe.example.com repos/o/r/pulls/7/files?per_page=${MAX_DIFF_FILES}`
+		);
+	});
+
+	it("caps the response at 100 files and marks it truncated", async () => {
+		const rawFiles = Array.from({ length: MAX_DIFF_FILES }, (_, index) => ({
+			filename: `file-${index}.ts`,
+			status: "modified",
+			additions: 1,
+			deletions: 0,
+			patch: "@@ -1 +1 @@\n-a\n+b",
+			blob_url: `https://ghe.example.com/o/r/blob/abc/file-${index}.ts`,
+		}));
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 132,
+				deletions: 0,
+				changedFiles: 132,
+				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: sha,
+			},
+			"api --hostname": rawFiles,
+		});
+
+		const result = await getDiff(diffInput(), context);
+
+		expect(result.files).toHaveLength(MAX_DIFF_FILES);
+		expect(result.totalFiles).toBe(132);
+		expect(result.filesCut).toBe(true);
+	});
+
+	it("caps each file patch at 500 lines and marks it truncated", async () => {
+		const exactPatch = Array.from(
+			{ length: MAX_DIFF_LINES },
+			(_, i) => `+line ${i + 1}`
+		).join("\n");
+		const longPatch = Array.from(
+			{ length: MAX_DIFF_LINES + 10 },
+			(_, i) => `+line ${i + 1}`
+		).join("\n");
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 1010,
+				deletions: 0,
+				changedFiles: 2,
+				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: sha,
+			},
+			"api --hostname": [
+				{
+					filename: "exact.ts",
+					status: "added",
+					additions: 500,
+					deletions: 0,
+					patch: exactPatch,
+					blob_url: "https://ghe.example.com/o/r/blob/abc/exact.ts",
+				},
+				{
+					filename: "long.ts",
+					status: "added",
+					additions: 510,
+					deletions: 0,
+					patch: `${longPatch}\n`,
+					blob_url: "https://ghe.example.com/o/r/blob/abc/long.ts",
+				},
+			],
+		});
+
+		const result = await getDiff(diffInput(), context);
+
+		expect(result.files[0]?.patchCut).toBe(false);
+		expect(result.files[0]?.patch?.split("\n")).toHaveLength(MAX_DIFF_LINES);
+		expect(result.files[1]?.patchCut).toBe(true);
+		const truncatedLines = result.files[1]?.patch?.split("\n") ?? [];
+		expect(truncatedLines).toHaveLength(MAX_DIFF_LINES);
+		expect(truncatedLines.at(-1)).toBe(`+line ${MAX_DIFF_LINES}`);
+	});
+
+	it("refuses to fetch the diff after the workspace repository changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/other",
+				url: "https://ghe.example.com/o/other",
+			},
+			"pr view": {
+				additions: 1,
+				deletions: 0,
+				changedFiles: 1,
+				url: "https://ghe.example.com/o/other/pull/7",
+				headRefOid: sha,
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The repository changed since this item was loaded."
+		);
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+	});
+
+	it("refuses to fetch the diff when only the repository host changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/r",
+				url: "https://github.com/o/r",
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The repository changed since this item was loaded."
+		);
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+	});
+
+	it("rejects before reading files when the pull request head already moved", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 30,
+				deletions: 0,
+				changedFiles: 2,
+				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: otherSha,
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(sentArgs().filter((args) => args.startsWith("api "))).toEqual([]);
+	});
+
+	it("rejects when a push updates the pull request head between reading totals and files", async () => {
+		let prViewCalls = 0;
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const call = `${args[0]} ${args[1]}`;
+			if (call === "repo view") {
+				return Promise.resolve({
+					stdout: JSON.stringify(repo),
+					stderr: "",
+				} as never);
+			}
+			if (call === "pr view") {
+				prViewCalls += 1;
+				const payload =
+					prViewCalls === 1
+						? {
+								additions: 10,
+								deletions: 0,
+								changedFiles: 1,
+								url: "https://ghe.example.com/o/r/pull/7",
+								headRefOid: sha,
+							}
+						: { headRefOid: otherSha };
+				return Promise.resolve({
+					stdout: JSON.stringify(payload),
+					stderr: "",
+				} as never);
+			}
+			if (call === "api --hostname") {
+				return Promise.resolve({
+					stdout: JSON.stringify([
+						{
+							filename: "src/first.ts",
+							status: "modified",
+							additions: 15,
+							deletions: 0,
+							patch: "@@ -1 +1 @@\n+one",
+							blob_url: `https://ghe.example.com/o/r/blob/${otherSha}/src/first.ts`,
+						},
+						{
+							filename: "src/second.ts",
+							status: "added",
+							additions: 15,
+							deletions: 0,
+							patch: "@@ -0,0 +1 @@\n+two",
+							blob_url: `https://ghe.example.com/o/r/blob/${otherSha}/src/second.ts`,
+						},
+					]),
+					stderr: "",
+				} as never);
+			}
+			return Promise.resolve({ stdout: "", stderr: "" } as never);
+		});
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(prViewCalls).toBe(2);
+	});
+
+	it("rejects when the pull request base changes while the head stays the same", async () => {
+		let prViewCalls = 0;
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const call = `${args[0]} ${args[1]}`;
+			let payload: unknown = [];
+			if (call === "repo view") {
+				payload = repo;
+			} else if (call === "pr view") {
+				prViewCalls += 1;
+				const fields = args.at(-1)?.split(",") ?? [];
+				const comparison: Record<string, string> = {
+					baseRefOid: prViewCalls === 1 ? "c".repeat(40) : "d".repeat(40),
+					headRefOid: sha,
+				};
+				payload = Object.fromEntries(
+					Object.entries(comparison).filter(([field]) => fields.includes(field))
+				);
+			}
+			return Promise.resolve({
+				stdout: JSON.stringify(payload),
+				stderr: "",
+			} as never);
+		});
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(prViewCalls).toBe(2);
+	});
+
+	it("rejects an unknown workspace, invalid pull request number and invalid head commit", async () => {
+		await expect(getDiff(diffInput("/etc"), context)).rejects.toThrow(
+			"Unknown workspace: /etc"
+		);
+		await expect(
+			getDiff(diffInput(nextWorkspace(), { number: 0 }), context)
+		).rejects.toThrow("Invalid pull request number.");
+		await expect(
+			getDiff(diffInput(nextWorkspace(), { headSha: "abc" }), context)
+		).rejects.toThrow("Invalid head commit.");
 	});
 });
