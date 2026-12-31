@@ -6,12 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type {
-	Issue,
-	ItemState,
-	PullRequest,
-	RepositoryRef,
-} from "../shared/github";
+import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
 import { LIST_LIMIT, listRpc, repositoryKey } from "../shared/github";
 import type { CiReport, CiReports } from "./ci-state";
 import { addCiReport, applyCiReports } from "./ci-state";
@@ -31,18 +26,12 @@ import {
 	hoverStyle,
 	LabelChip,
 	Note,
+	StateBadge,
 } from "./ui";
 
 /** Below this panel width the two lists stack (Explorer, phones). */
 const TWO_COLUMNS_MIN_WIDTH = 640;
 const PAGE_SIZE = 10;
-
-/** Open is the usual case, so only the other states are named. */
-const STATE_SUFFIX: Record<ItemState, string> = {
-	open: "",
-	closed: " Closed",
-	merged: " Merged",
-};
 
 function PrRow({
 	theme,
@@ -72,9 +61,9 @@ function PrRow({
 					<Text style={muted}>#{pr.number} </Text>
 					{pr.title}
 					{pr.isDraft ? <Text style={muted}> Draft</Text> : null}
-					<Text style={muted}>{STATE_SUFFIX[pr.state]}</Text>
 				</Text>
 				<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+					<StateBadge kind="pr" state={pr.state} theme={theme} />
 					<Text style={muted}>{pr.branch}</Text>
 					{pr.author ? <Text style={muted}>@{pr.author}</Text> : null}
 					<Text style={[muted, { marginLeft: "auto" }]}>
@@ -136,7 +125,6 @@ function IssueRow({
 			<Text style={{ color: theme.colors.foreground, fontSize: size.base }}>
 				<Text style={muted}>#{issue.number} </Text>
 				{issue.title}
-				<Text style={muted}>{STATE_SUFFIX[issue.state]}</Text>
 			</Text>
 			<View
 				style={{
@@ -146,6 +134,7 @@ function IssueRow({
 					gap: 6,
 				}}
 			>
+				<StateBadge kind="issue" state={issue.state} theme={theme} />
 				{issue.labels.map((label) => (
 					<LabelChip key={label.name} label={label} theme={theme} />
 				))}

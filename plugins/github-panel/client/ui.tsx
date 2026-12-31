@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import type { PressableStateCallbackType, ViewStyle } from "react-native";
 import { Pressable, Text, View } from "react-native";
-import type { CiState, Label } from "../shared/github";
+import type { CiState, ItemState, Kind, Label } from "../shared/github";
 
 export type PluginTheme = PluginWorkspacePanelProps["theme"];
 
@@ -242,6 +242,50 @@ export function IconButton({
 					</View>
 				</View>
 			) : null}
+		</View>
+	);
+}
+
+/** GitHub's purple: the theme has no color for merged. */
+const MERGED_COLOR = "#a371f7";
+
+export function StateBadge({
+	theme,
+	kind,
+	state,
+}: {
+	theme: PluginTheme;
+	kind: Kind;
+	state: ItemState;
+}) {
+	const size = fontSize(theme).sm - 1;
+	const badge = {
+		open: {
+			label: "Open",
+			color: theme.colors.statusSuccess,
+			icon: kind === "pr" ? "GitPullRequest" : "CircleDot",
+		},
+		closed: {
+			label: "Closed",
+			color: theme.colors.statusDanger,
+			icon: kind === "pr" ? "GitPullRequestClosed" : "CircleX",
+		},
+		merged: { label: "Merged", color: MERGED_COLOR, icon: "GitMerge" },
+	}[state];
+	return (
+		<View
+			style={{
+				flexDirection: "row",
+				alignItems: "center",
+				gap: 4,
+				paddingHorizontal: 6,
+				borderRadius: 999,
+				borderWidth: 1,
+				borderColor: badge.color,
+			}}
+		>
+			<Icon color={badge.color} name={badge.icon} size={size} />
+			<Text style={{ color: badge.color, fontSize: size }}>{badge.label}</Text>
 		</View>
 	);
 }
