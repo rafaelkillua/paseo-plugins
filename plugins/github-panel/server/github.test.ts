@@ -6,6 +6,7 @@ import {
 	terminateProcess,
 } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ListFilter } from "../shared/github";
 import {
 	COMMENT_LIMIT,
 	MAX_COMMENT_CHARS,
@@ -20,8 +21,10 @@ import {
 	getComments,
 	getDetail,
 	getDiff,
+	getLabels,
 	listGitHub,
 	mergePullRequest,
+	searchItems,
 } from "./github";
 
 vi.mock("@getpaseo/plugin/server", () => ({
@@ -221,8 +224,8 @@ describe("gh calls", () => {
 		expect(sentArgs()).toEqual([
 			"repo view --json nameWithOwner,url",
 			"repo view --json issues,pullRequests",
-			"pr list --state open --limit 200 --json number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
-			"issue list --state open --limit 200 --json number,title,url,author,labels,updatedAt",
+			"pr list --state open --limit 200 --json number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
+			"issue list --state open --limit 200 --json number,state,title,url,author,labels,updatedAt",
 			`run list --limit 200 --json ${RUN_FIELDS}`,
 		]);
 		for (const [file, , options] of vi.mocked(execCommand).mock.calls) {
@@ -482,6 +485,176 @@ describe("list mapping", () => {
 			`${"a".repeat(40_000)}\n\n... (description truncated)`
 		);
 		expect(detail.pr).toBeNull();
+	});
+});
+
+describe("filters", () => {
+	const search = (
+		kind: "pr" | "issue",
+		filter: Partial<ListFilter>,
+		workspaceId = nextWorkspace()
+	) =>
+		searchItems(
+			{
+				workspaceId,
+				repository,
+				kind,
+				filter: {
+					state: "open",
+					text: "",
+					labels: [],
+					author: "",
+					assignee: "",
+					...filter,
+				},
+			},
+			context
+		);
+	const sentSearch = () => {
+		const args =
+			vi
+				.mocked(execCommand)
+				.mock.calls.find(([, sent]) => sent?.includes("--search"))?.[1] ?? [];
+		const flag = args.indexOf("--search");
+		return flag === -1 ? null : args[flag + 1];
+	};
+
+	it("filters pull requests by state and keeps their CI state", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr list": [{ ...rawPr, state: "MERGED" }],
+			"run list": [run()],
+		});
+		const result = await search("pr", { state: "merged" });
+		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
+			"pr list --repo ghe.example.com/o/r --state merged --limit 200 --json number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
+			`run list --repo ghe.example.com/o/r --limit 200 --json ${RUN_FIELDS}`,
+		]);
+		expect(result.prs).toMatchObject([
+			{ number: 7, state: "merged", ciState: "passed", hasRuns: true },
+		]);
+		expect(result.runsReadAt).toBeGreaterThan(0);
+	});
+
+	it("filters issues without reading workflow runs", async () => {
+		fakeGh({
+			"repo view": repo,
+			"issue list": [{ number: 3, title: "Bug", state: "CLOSED" }],
+		});
+		const result = await search("issue", { state: "closed" });
+		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
+			"issue list --repo ghe.example.com/o/r --state closed --limit 200 --json number,state,title,url,author,labels,updatedAt",
+		]);
+		expect(result.issues).toMatchObject([{ number: 3, state: "closed" }]);
+	});
+
+	it("combines every filter in one search, newest first", async () => {
+		fakeGh({ "repo view": repo });
+		await search("issue", {
+			text: "login  crash",
+			labels: ["bug", 'needs "info"'],
+			author: "app/dependabot",
+			assignee: "@me",
+		});
+		expect(sentSearch()).toBe(
+			'"login" "crash" label:"bug" label:"needs \\"info\\"" author:app/dependabot assignee:@me sort:created-desc'
+		);
+	});
+
+	// `gh` refuses a search that holds `is:pr` or `type:pr`, even as a label name.
+	it("passes labels with a colon as flags, which gh does not inspect", async () => {
+		fakeGh({ "repo view": repo });
+		await search("issue", { labels: ["type:pr-review", "area: a,b"] });
+		expect(sentArgs()[1]).toContain("--label type:pr-review --search");
+		expect(sentSearch()).toBe('label:"area: a,b" sort:created-desc');
+		vi.mocked(execCommand).mockClear();
+		await search("issue", { labels: ["is:pr"] });
+		expect(sentSearch()).toBe("sort:created-desc");
+	});
+
+	it("leaves merged pull requests out of the closed ones", async () => {
+		fakeGh({ "repo view": repo });
+		await search("pr", { state: "closed" });
+		expect(sentSearch()).toBe("is:unmerged sort:created-desc");
+	});
+
+	it("never lets the text leave the workspace repository", async () => {
+		fakeGh({ "repo view": repo });
+		await search("issue", { text: 'x" OR repo:other/secret \\ -y' });
+		expect(sentSearch()).toBe(
+			'"x" "OR" "repo" "other/secret" "-y" sort:created-desc'
+		);
+	});
+
+	// `gh` reads these even inside quotes: it drops `--state` or refuses to run.
+	it("breaks up words that gh would take for a state or type", async () => {
+		fakeGh({ "repo view": repo });
+		await search("issue", { text: "is:closed type:pr" });
+		expect(sentSearch()).toBe('"is" "closed" "type" "pr" sort:created-desc');
+	});
+
+	it("refuses to read after the workspace repository changes", async () => {
+		fakeGh({ "repo view": { ...repo, nameWithOwner: "o/other" } });
+		await expect(search("issue", { text: "x" })).rejects.toThrow(
+			"The repository changed"
+		);
+		await expect(
+			getLabels({ workspaceId: nextWorkspace(), repository }, context)
+		).rejects.toThrow("The repository changed");
+		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
+			"repo view --json nameWithOwner,url",
+		]);
+	});
+
+	it("rejects a username that is not one, before it runs gh", async () => {
+		await expect(
+			search("pr", { author: "x repo:other/secret" })
+		).rejects.toThrow("Invalid author: use a GitHub username or @me.");
+		await expect(search("pr", { assignee: "a b" })).rejects.toThrow(
+			"Invalid assignee"
+		);
+		expect(execCommand).not.toHaveBeenCalled();
+	});
+
+	it("reports a failed search, but only warns about failed runs", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr list": new Error("rate limited"),
+			"run list": [],
+		});
+		await expect(search("pr", { text: "x" })).rejects.toThrow("rate limited");
+		fakeGh({
+			"repo view": repo,
+			"pr list": [rawPr],
+			"run list": new Error("no actions"),
+		});
+		expect(await search("pr", { text: "x" })).toMatchObject({
+			prs: [{ number: 7, hasRuns: false }],
+			runError: "no actions",
+			runsReadAt: 0,
+		});
+	});
+
+	it("reads all the repository labels", async () => {
+		fakeGh({
+			"repo view": repo,
+			"label list": Array.from({ length: 8 }, (_, i) => ({
+				name: `l${i}`,
+				color: "ff0000",
+			})),
+		});
+		const result = await getLabels(
+			{ workspaceId: nextWorkspace(), repository },
+			context
+		);
+		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
+			"label list --repo ghe.example.com/o/r --sort name --limit 200 --json name,color",
+		]);
+		expect(result.labels).toHaveLength(8);
 	});
 });
 

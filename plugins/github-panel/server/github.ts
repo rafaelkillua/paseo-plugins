@@ -17,17 +17,22 @@ import type {
 	detailRpc,
 	diffRpc,
 	editCommentRpc,
+	ItemState,
 	Kind,
 	Label,
+	ListFilter,
+	labelsRpc,
 	listRpc,
 	MergeInfo,
 	MergeMethod,
 	mergeRpc,
 	RepositoryRef,
+	searchRpc,
 } from "../shared/github";
 import {
 	COMMENT_LIMIT,
 	COMMIT_SHA_PATTERN,
+	LABEL_LIMIT,
 	LIST_LIMIT,
 	MAX_COMMENT_CHARS,
 	MAX_DIFF_FILES,
@@ -64,6 +69,14 @@ const MERGE_MAYBE_APPLIED =
 const HEX_COLOR = /^[0-9a-f]{6}$/iu;
 const RUN_FIELDS =
 	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
+
+const PR_FIELDS =
+	"number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft";
+const ISSUE_FIELDS = "number,state,title,url,author,labels,updatedAt";
+const WHITESPACE = /\s+/u;
+const CSV_SPECIAL = /[",]/u;
+/** A login, a GitHub App (`app/name`, as `gh` prints it) or the viewer. */
+const USER_PATTERN = /^(?:@me|(?:app\/)?[\w-]+(?:\[bot\])?)$/u;
 
 type ListResult = RpcOutput<typeof listRpc>;
 const cache = new Map<string, ListResult>();
@@ -311,7 +324,7 @@ function labels(raw: unknown): Label[] {
 	if (!Array.isArray(raw)) {
 		return [];
 	}
-	return raw.slice(0, 6).map((l: Raw) => ({
+	return raw.map((l: Raw) => ({
 		name: String(l.name ?? ""),
 		color: HEX_COLOR.test(l.color) ? l.color : "",
 	}));
@@ -367,9 +380,15 @@ function toComment(raw: Raw): Comment | null {
 	};
 }
 
+function itemState(value: unknown): ItemState {
+	const state = String(value ?? "").toLowerCase();
+	return state === "closed" || state === "merged" ? state : "open";
+}
+
 function summary(item: Raw) {
 	return {
 		number: Number(item.number),
+		state: itemState(item.state),
 		title: String(item.title ?? ""),
 		url: String(item.url ?? ""),
 		author: String(item.author?.login ?? ""),
@@ -392,9 +411,42 @@ function toPr(raw: Raw, runs: Raw[]) {
 	};
 }
 
+function toIssue(raw: Raw) {
+	return { ...summary(raw), labels: labels(raw.labels).slice(0, 6) };
+}
+
+function rejection(result: PromiseSettledResult<unknown>): string | null {
+	return result.status === "rejected"
+		? String(result.reason?.message ?? result.reason)
+		: null;
+}
+
+async function readRecentRuns(cwd: string, pin: string[] = []) {
+	const runs = await gh<Raw[]>(cwd, [
+		"run",
+		"list",
+		...pin,
+		"--limit",
+		"200",
+		"--json",
+		RUN_FIELDS,
+	]);
+	return { runs, readAt: Date.now() };
+}
+
+/** A failed run list costs only the CI states. */
+function recentRuns(
+	result: PromiseSettledResult<Awaited<ReturnType<typeof readRecentRuns>>>
+) {
+	return {
+		runs: result.status === "fulfilled" ? result.value.runs : [],
+		// 0 when the run list fails: any CI read is then newer.
+		runsReadAt: result.status === "fulfilled" ? result.value.readAt : 0,
+		runError: rejection(result),
+	};
+}
+
 async function fetchList(cwd: string): Promise<ListResult> {
-	// Stays 0 when the run list fails: any CI read is then newer.
-	let runsReadAt = 0;
 	const [repo, totals, prs, issues, runs] = await Promise.allSettled([
 		gh(cwd, ["repo", "view", "--json", "nameWithOwner,url"]),
 		// Apart from the call above: a token without access to issues or pull
@@ -408,7 +460,7 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			"--limit",
 			String(LIST_LIMIT),
 			"--json",
-			"number,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
+			PR_FIELDS,
 		]),
 		gh(cwd, [
 			"issue",
@@ -418,26 +470,14 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			"--limit",
 			String(LIST_LIMIT),
 			"--json",
-			"number,title,url,author,labels,updatedAt",
+			ISSUE_FIELDS,
 		]),
-		gh<Raw[]>(cwd, [
-			"run",
-			"list",
-			"--limit",
-			"200",
-			"--json",
-			RUN_FIELDS,
-		]).then((value) => {
-			runsReadAt = Date.now();
-			return value;
-		}),
+		readRecentRuns(cwd),
 	]);
-	const message = (r: PromiseSettledResult<unknown>) =>
-		r.status === "rejected" ? String(r.reason?.message ?? r.reason) : null;
-	const allRuns: Raw[] = runs.status === "fulfilled" ? runs.value : [];
+	const ci = recentRuns(runs);
 	return {
 		updatedAt: Date.now(),
-		runsReadAt,
+		runsReadAt: ci.runsReadAt,
 		repo:
 			repo.status === "fulfilled"
 				? {
@@ -446,18 +486,12 @@ async function fetchList(cwd: string): Promise<ListResult> {
 						url: String(repo.value.url ?? ""),
 					}
 				: null,
-		repoError: message(repo),
+		repoError: rejection(repo),
 		prs:
 			prs.status === "fulfilled"
-				? prs.value.map((p: Raw) => toPr(p, allRuns))
+				? prs.value.map((p: Raw) => toPr(p, ci.runs))
 				: [],
-		issues:
-			issues.status === "fulfilled"
-				? issues.value.map((i: Raw) => ({
-						...summary(i),
-						labels: labels(i.labels),
-					}))
-				: [],
+		issues: issues.status === "fulfilled" ? issues.value.map(toIssue) : [],
 		prTotal:
 			totals.status === "fulfilled"
 				? Number(totals.value.pullRequests?.totalCount ?? 0)
@@ -466,9 +500,9 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			totals.status === "fulfilled"
 				? Number(totals.value.issues?.totalCount ?? 0)
 				: null,
-		prError: message(prs),
-		issueError: message(issues),
-		runError: message(runs),
+		prError: rejection(prs),
+		issueError: rejection(issues),
+		runError: ci.runError,
 	};
 }
 
@@ -521,6 +555,114 @@ export async function listGitHub(
 		inFlight.set(cwd, pending);
 	}
 	return pending;
+}
+
+/** Keeps a read on the verified repository, whatever the remote says by then. */
+async function pinnedRepo(cwd: string, expected: RepositoryRef) {
+	const { hostname, owner, name } = await resolveVerifiedRepo(cwd, expected);
+	return ["--repo", `${hostname}/${owner}/${name}`];
+}
+
+/** `gh` inspects `--search` for `is:` and `type:`, but `--label` splits on commas. */
+const isFlagLabel = (name: string) =>
+	name.includes(":") && !CSV_SPECIAL.test(name);
+
+function userQualifier(name: "author" | "assignee", login: string): string {
+	if (!USER_PATTERN.test(login)) {
+		throw new Error(`Invalid ${name}: use a GitHub username or @me.`);
+	}
+	return `${name}:${login}`;
+}
+
+/**
+ * Every word is quoted: a bare `OR` or `repo:` typed by the user would let the
+ * search leave the repository of the workspace. Colons go too, because `gh`
+ * reads `is:closed` or `type:pr` even inside quotes.
+ */
+function searchQuery(kind: Kind, filter: ListFilter): string {
+	const words = filter.text
+		.replace(/["\\:]/gu, " ")
+		.split(WHITESPACE)
+		.filter(Boolean)
+		.map((word) => `"${word}"`);
+	const terms = [
+		...words,
+		...filter.labels
+			.filter((name) => !isFlagLabel(name))
+			.map((name) => `label:"${name.replace(/["\\]/gu, "\\$&")}"`),
+		...(filter.author ? [userQualifier("author", filter.author)] : []),
+		...(filter.assignee ? [userQualifier("assignee", filter.assignee)] : []),
+		// `gh` and GitHub count a merged pull request as closed.
+		...(kind === "pr" && filter.state === "closed" ? ["is:unmerged"] : []),
+	];
+	// The search API sorts by relevance; the plain list, newest first.
+	return terms.length > 0 || filter.labels.length > 0
+		? [...terms, "sort:created-desc"].join(" ")
+		: "";
+}
+
+export async function searchItems(
+	{ workspaceId, repository, kind, filter }: RpcInput<typeof searchRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof searchRpc>> {
+	const search = searchQuery(kind, filter);
+	const cwd = await directoryOf(context, workspaceId);
+	const pin = await pinnedRepo(cwd, repository);
+	const items = gh<Raw[]>(cwd, [
+		kind,
+		"list",
+		...pin,
+		"--state",
+		filter.state,
+		"--limit",
+		String(LIST_LIMIT),
+		"--json",
+		kind === "pr" ? PR_FIELDS : ISSUE_FIELDS,
+		...filter.labels.filter(isFlagLabel).flatMap((name) => ["--label", name]),
+		...(search ? ["--search", search] : []),
+	]);
+	if (kind === "issue") {
+		return {
+			prs: [],
+			issues: (await items).map(toIssue),
+			runsReadAt: 0,
+			runError: null,
+		};
+	}
+	const [prs, runs] = await Promise.allSettled([
+		items,
+		readRecentRuns(cwd, pin),
+	]);
+	if (prs.status === "rejected") {
+		throw prs.reason;
+	}
+	const ci = recentRuns(runs);
+	return {
+		prs: prs.value.map((raw) => toPr(raw, ci.runs)),
+		issues: [],
+		runsReadAt: ci.runsReadAt,
+		runError: ci.runError,
+	};
+}
+
+export async function getLabels(
+	{ workspaceId, repository }: RpcInput<typeof labelsRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof labelsRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	const pin = await pinnedRepo(cwd, repository);
+	const raw = await gh(cwd, [
+		"label",
+		"list",
+		...pin,
+		"--sort",
+		"name",
+		"--limit",
+		String(LABEL_LIMIT),
+		"--json",
+		"name,color",
+	]);
+	return { labels: labels(raw) };
 }
 
 const MERGE_PERMISSIONS = new Set(["ADMIN", "MAINTAIN", "WRITE"]);
@@ -646,7 +788,7 @@ export async function getDetail(
 		title: String(data.title ?? ""),
 		body: truncateBody(body, "description"),
 		author: String(data.author?.login ?? ""),
-		labels: labels(data.labels),
+		labels: labels(data.labels).slice(0, 6),
 		pr:
 			kind === "pr"
 				? {

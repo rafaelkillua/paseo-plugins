@@ -141,6 +141,8 @@ function CommentForm({
 					fontSize: size.base,
 					textAlignVertical: "top",
 				}}
+				// Android draws its own underline across the bordered box.
+				underlineColorAndroid="transparent"
 				value={value}
 			/>
 			<View

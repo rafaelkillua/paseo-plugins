@@ -7,8 +7,10 @@ import {
 	getComments,
 	getDetail,
 	getDiff,
+	getLabels,
 	listGitHub,
 	mergePullRequest,
+	searchItems,
 } from "./server/github";
 import {
 	addCommentRpc,
@@ -18,12 +20,16 @@ import {
 	detailRpc,
 	diffRpc,
 	editCommentRpc,
+	labelsRpc,
 	listRpc,
 	mergeRpc,
+	searchRpc,
 } from "./shared/github";
 
 export default function contribute(server: PluginServerContext) {
 	server.handle(listRpc, listGitHub);
+	server.handle(searchRpc, searchItems);
+	server.handle(labelsRpc, getLabels);
 	server.handle(detailRpc, getDetail);
 	server.handle(ciRpc, getCi);
 	server.handle(diffRpc, getDiff);

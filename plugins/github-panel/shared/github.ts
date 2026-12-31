@@ -66,8 +66,11 @@ const job = z.object({
 	currentStep: z.string(),
 });
 
+const itemState = z.enum(["open", "closed", "merged"]);
+
 const issue = z.object({
 	number: z.number(),
+	state: itemState,
 	title: z.string(),
 	url: z.string(),
 	author: z.string(),
@@ -77,6 +80,7 @@ const issue = z.object({
 
 const pr = z.object({
 	number: z.number(),
+	state: itemState,
 	title: z.string(),
 	url: z.string(),
 	author: z.string(),
@@ -88,7 +92,7 @@ const pr = z.object({
 	hasRuns: z.boolean(),
 });
 
-/** Maximum number of open pull requests or issues that each list returns. */
+/** Maximum number of pull requests or issues that each list returns. */
 export const LIST_LIMIT = 200;
 
 /** Maximum number of conversation comments that the detail dialog reads. */
@@ -127,6 +131,59 @@ export const listRpc = defineRpc({
 		/** Set when the workflow runs could not be read, so no CI state is known. */
 		runError: z.string().nullable(),
 	}),
+});
+
+/** Maximum number of repository labels offered as filters. */
+export const LABEL_LIMIT = 200;
+
+/** Maximum length of the text filter. */
+export const MAX_FILTER_TEXT = 200;
+
+/** Maximum length of the author and assignee filters. */
+export const MAX_FILTER_USER = 100;
+
+/** Maximum number of labels in one filter. */
+export const MAX_FILTER_LABELS = 10;
+
+const listFilter = z.object({
+	/** `closed` leaves merged pull requests out. `merged` is for pull requests only. */
+	state: z.enum([...itemState.options, "all"]),
+	/** Plain words, all of which must match. Search qualifiers are not interpreted. */
+	text: z.string().max(MAX_FILTER_TEXT),
+	/** An item must have every label. */
+	labels: z.array(z.string().min(1)).max(MAX_FILTER_LABELS),
+	/** A login, or `@me`. Empty means anyone. */
+	author: z.string().max(MAX_FILTER_USER),
+	assignee: z.string().max(MAX_FILTER_USER),
+});
+
+/** Reads one list with a filter, over the whole repository. */
+export const searchRpc = defineRpc({
+	name: "github.search",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+		kind,
+		filter: listFilter,
+	}),
+	output: z.object({
+		/** Empty when the search is for issues. */
+		prs: z.array(pr),
+		/** Empty when the search is for pull requests. */
+		issues: z.array(issue),
+		runsReadAt: z.number(),
+		/** Set when the workflow runs could not be read, so no CI state is known. */
+		runError: z.string().nullable(),
+	}),
+});
+
+export const labelsRpc = defineRpc({
+	name: "github.labels",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+	}),
+	output: z.object({ labels: z.array(label) }),
 });
 
 const itemRef = z.object({
@@ -266,6 +323,8 @@ export type DiffFileStatus = z.infer<typeof diffFileStatus>;
 export type DiffFile = z.infer<typeof diffFile>;
 export type MergeMethod = z.infer<typeof mergeMethod>;
 export type MergeInfo = z.infer<typeof mergeInfo>;
+export type ItemState = z.infer<typeof itemState>;
+export type ListFilter = z.infer<typeof listFilter>;
 export type Kind = z.infer<typeof kind>;
 export type Comment = z.infer<typeof comment>;
 export type RepositoryRef = z.infer<typeof repositoryRef>;

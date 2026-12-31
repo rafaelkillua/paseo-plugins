@@ -2,7 +2,7 @@ import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { openExternalUrl, useRpc, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -12,7 +12,9 @@ import type { CiReport, CiReports } from "./ci-state";
 import { addCiReport, applyCiReports } from "./ci-state";
 import { SelectionModal } from "./dialogs";
 import type { Selection } from "./diff-state";
-import { githubListKey } from "./query-keys";
+import { useListFilter } from "./filter-query";
+import { FilterBar } from "./filters";
+import { githubListKey, invalidateListQueries } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
@@ -24,6 +26,7 @@ import {
 	hoverStyle,
 	LabelChip,
 	Note,
+	StateBadge,
 } from "./ui";
 
 /** Below this panel width the two lists stack (Explorer, phones). */
@@ -60,6 +63,7 @@ function PrRow({
 					{pr.isDraft ? <Text style={muted}> Draft</Text> : null}
 				</Text>
 				<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+					<StateBadge kind="pr" state={pr.state} theme={theme} />
 					<Text style={muted}>{pr.branch}</Text>
 					{pr.author ? <Text style={muted}>@{pr.author}</Text> : null}
 					<Text style={[muted, { marginLeft: "auto" }]}>
@@ -130,6 +134,7 @@ function IssueRow({
 					gap: 6,
 				}}
 			>
+				<StateBadge kind="issue" state={issue.state} theme={theme} />
 				{issue.labels.map((label) => (
 					<LabelChip key={label.name} label={label} theme={theme} />
 				))}
@@ -198,12 +203,14 @@ function Pages<T>({
 function SectionBody({
 	theme,
 	count,
+	loading,
 	error,
 	emptyText,
 	children,
 }: {
 	theme: PluginTheme;
 	count: number;
+	loading: boolean;
 	error: string | null;
 	emptyText: string;
 	children: ReactNode;
@@ -215,6 +222,9 @@ function SectionBody({
 			</Note>
 		);
 	}
+	if (loading) {
+		return <Note theme={theme}>Searching...</Note>;
+	}
 	return count === 0 ? <Note theme={theme}>{emptyText}</Note> : children;
 }
 
@@ -224,6 +234,8 @@ function Section({
 	count,
 	total,
 	url,
+	filters,
+	loading,
 	error,
 	warning,
 	emptyText,
@@ -232,9 +244,12 @@ function Section({
 	theme: PluginTheme;
 	title: string;
 	count: number;
-	/** `null` when the totals could not be read. */
+	/** `null` when the totals could not be read, or for a filtered list. */
 	total: number | null;
 	url: string;
+	filters: ReactNode;
+	/** A filtered list whose results have not arrived. */
+	loading: boolean;
 	error: string | null;
 	/** A partial failure, shown above the items. */
 	warning?: string | null;
@@ -245,8 +260,8 @@ function Section({
 	const capped = count >= LIST_LIMIT ? `${LIST_LIMIT}+` : String(count);
 	const loaded =
 		total !== null && total > count ? `${total} · latest ${count}` : capped;
-	// A failed list has no count to show.
-	const countLabel = error ? "" : loaded;
+	// A failed or pending list has no count to show.
+	const countLabel = error || loading ? "" : loaded;
 	return (
 		<View
 			style={{
@@ -310,6 +325,7 @@ function Section({
 					</Pressable>
 				) : null}
 			</View>
+			{filters}
 			{warning ? (
 				<Note danger theme={theme}>
 					{warning}
@@ -319,6 +335,7 @@ function Section({
 				count={count}
 				emptyText={emptyText}
 				error={error}
+				loading={loading}
 				theme={theme}
 			>
 				{children}
@@ -392,7 +409,27 @@ function RepoContent({
 		hostname: repo.hostname,
 		nameWithOwner: repo.nameWithOwner,
 	};
-	const view = applyCiReports(data, reports);
+	const prFilter = useListFilter("pr", repository, scope);
+	const issueFilter = useListFilter("issue", repository, scope);
+	const prView = applyCiReports(
+		prFilter.active
+			? {
+					prs: prFilter.data?.prs ?? [],
+					runsReadAt: prFilter.data?.runsReadAt ?? 0,
+					runError: prFilter.data?.runError ?? null,
+					error: prFilter.error,
+					total: null,
+				}
+			: { ...data, error: data.prError, total: data.prTotal },
+		reports
+	);
+	const issueView = issueFilter.active
+		? {
+				issues: issueFilter.data?.issues ?? [],
+				error: issueFilter.error,
+				total: null,
+			}
+		: { ...data, error: data.issueError, total: data.issueTotal };
 	const reportCi = (report: CiReport) =>
 		setReports((old) => addCiReport(old, report));
 
@@ -407,19 +444,37 @@ function RepoContent({
 			>
 				<View style={columns ? { flex: 1 } : null}>
 					<Section
-						count={view.prs.length}
-						emptyText="No open pull requests."
-						error={view.prError}
+						count={prView.prs.length}
+						emptyText={
+							prFilter.active
+								? "No pull requests match these filters."
+								: "No open pull requests."
+						}
+						error={prView.error}
+						filters={
+							<FilterBar
+								filter={prFilter.filter}
+								kind="pr"
+								onChange={prFilter.setFilter}
+								repository={repository}
+								scope={scope}
+								theme={theme}
+							/>
+						}
+						loading={prFilter.active && !prFilter.data}
 						theme={theme}
 						title="Pull requests"
-						total={view.prTotal}
+						total={prView.total}
 						url={`${repo.url}/pulls`}
 						warning={
-							view.runError ? `CI status unavailable: ${view.runError}` : null
+							prView.runError
+								? `CI status unavailable: ${prView.runError}`
+								: null
 						}
 					>
 						<Pages
-							items={view.prs}
+							items={prView.prs}
+							key={prFilter.resultKey}
 							render={(pr) => (
 								<PrRow
 									key={pr.number}
@@ -440,16 +495,32 @@ function RepoContent({
 				</View>
 				<View style={columns ? { flex: 1 } : null}>
 					<Section
-						count={view.issues.length}
-						emptyText="No open issues."
-						error={view.issueError}
+						count={issueView.issues.length}
+						emptyText={
+							issueFilter.active
+								? "No issues match these filters."
+								: "No open issues."
+						}
+						error={issueView.error}
+						filters={
+							<FilterBar
+								filter={issueFilter.filter}
+								kind="issue"
+								onChange={issueFilter.setFilter}
+								repository={repository}
+								scope={scope}
+								theme={theme}
+							/>
+						}
+						loading={issueFilter.active && !issueFilter.data}
 						theme={theme}
 						title="Issues"
-						total={view.issueTotal}
+						total={issueView.total}
 						url={`${repo.url}/issues`}
 					>
 						<Pages
-							items={view.issues}
+							items={issueView.issues}
+							key={issueFilter.resultKey}
 							render={(issue) => (
 								<IssueRow
 									issue={issue}
@@ -487,6 +558,7 @@ function Lists({
 }) {
 	const { workspaceId } = scope;
 	const list = useRpc(listRpc);
+	const queryClient = useQueryClient();
 	const force = useRef(false);
 	const query = useQuery({
 		queryKey: githubListKey(scope),
@@ -532,7 +604,7 @@ function Lists({
 						label={query.isFetching ? "Refreshing..." : "Refresh"}
 						onPress={() => {
 							force.current = true;
-							void query.refetch();
+							void invalidateListQueries(queryClient, scope);
 						}}
 						theme={theme}
 					/>
