@@ -1593,6 +1593,19 @@ describe("merge", () => {
 });
 
 describe("pull request diff", () => {
+	const sha = "a".repeat(40);
+	const otherSha = "b".repeat(40);
+	const diffInput = (
+		workspaceId = nextWorkspace(),
+		overrides: Partial<Parameters<typeof getDiff>[0]> = {}
+	) => ({
+		workspaceId,
+		repository,
+		number: 7,
+		headSha: sha,
+		...overrides,
+	});
+
 	it("reads pull request files, summary, statuses and missing patches", async () => {
 		fakeGh({
 			"repo view": repo,
@@ -1601,6 +1614,7 @@ describe("pull request diff", () => {
 				deletions: 3,
 				changedFiles: 3,
 				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: sha,
 			},
 			"api --hostname": [
 				{
@@ -1630,10 +1644,7 @@ describe("pull request diff", () => {
 			],
 		});
 
-		const result = await getDiff(
-			{ workspaceId: nextWorkspace(), number: 7 },
-			context
-		);
+		const result = await getDiff(diffInput(), context);
 
 		expect(result).toEqual({
 			totalFiles: 3,
@@ -1695,14 +1706,12 @@ describe("pull request diff", () => {
 				deletions: 0,
 				changedFiles: 132,
 				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: sha,
 			},
 			"api --hostname": rawFiles,
 		});
 
-		const result = await getDiff(
-			{ workspaceId: nextWorkspace(), number: 7 },
-			context
-		);
+		const result = await getDiff(diffInput(), context);
 
 		expect(result.files).toHaveLength(MAX_DIFF_FILES);
 		expect(result.totalFiles).toBe(132);
@@ -1725,6 +1734,7 @@ describe("pull request diff", () => {
 				deletions: 0,
 				changedFiles: 2,
 				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: sha,
 			},
 			"api --hostname": [
 				{
@@ -1746,10 +1756,7 @@ describe("pull request diff", () => {
 			],
 		});
 
-		const result = await getDiff(
-			{ workspaceId: nextWorkspace(), number: 7 },
-			context
-		);
+		const result = await getDiff(diffInput(), context);
 
 		expect(result.files[0]?.patchCut).toBe(false);
 		expect(result.files[0]?.patch?.split("\n")).toHaveLength(MAX_DIFF_LINES);
@@ -1759,12 +1766,130 @@ describe("pull request diff", () => {
 		expect(truncatedLines.at(-1)).toBe(`+line ${MAX_DIFF_LINES}`);
 	});
 
-	it("rejects an unknown workspace and invalid pull request number", async () => {
+	it("refuses to fetch the diff after the workspace repository changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/other",
+				url: "https://ghe.example.com/o/other",
+			},
+			"pr view": {
+				additions: 1,
+				deletions: 0,
+				changedFiles: 1,
+				url: "https://ghe.example.com/o/other/pull/7",
+				headRefOid: sha,
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The repository changed since this item was loaded."
+		);
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+	});
+
+	it("refuses to fetch the diff when only the repository host changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/r",
+				url: "https://github.com/o/r",
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The repository changed since this item was loaded."
+		);
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+	});
+
+	it("rejects before reading files when the pull request head already moved", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 30,
+				deletions: 0,
+				changedFiles: 2,
+				url: "https://ghe.example.com/o/r/pull/7",
+				headRefOid: otherSha,
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(sentArgs().filter((args) => args.startsWith("api "))).toEqual([]);
+	});
+
+	it("rejects when a push updates the pull request head between reading totals and files", async () => {
+		let prViewCalls = 0;
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const call = `${args[0]} ${args[1]}`;
+			if (call === "repo view") {
+				return Promise.resolve({
+					stdout: JSON.stringify(repo),
+					stderr: "",
+				} as never);
+			}
+			if (call === "pr view") {
+				prViewCalls += 1;
+				const payload =
+					prViewCalls === 1
+						? {
+								additions: 10,
+								deletions: 0,
+								changedFiles: 1,
+								url: "https://ghe.example.com/o/r/pull/7",
+								headRefOid: sha,
+							}
+						: { headRefOid: otherSha };
+				return Promise.resolve({
+					stdout: JSON.stringify(payload),
+					stderr: "",
+				} as never);
+			}
+			if (call === "api --hostname") {
+				return Promise.resolve({
+					stdout: JSON.stringify([
+						{
+							filename: "src/first.ts",
+							status: "modified",
+							additions: 15,
+							deletions: 0,
+							patch: "@@ -1 +1 @@\n+one",
+							blob_url: `https://ghe.example.com/o/r/blob/${otherSha}/src/first.ts`,
+						},
+						{
+							filename: "src/second.ts",
+							status: "added",
+							additions: 15,
+							deletions: 0,
+							patch: "@@ -0,0 +1 @@\n+two",
+							blob_url: `https://ghe.example.com/o/r/blob/${otherSha}/src/second.ts`,
+						},
+					]),
+					stderr: "",
+				} as never);
+			}
+			return Promise.resolve({ stdout: "", stderr: "" } as never);
+		});
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(prViewCalls).toBe(2);
+	});
+
+	it("rejects an unknown workspace, invalid pull request number and invalid head commit", async () => {
+		await expect(getDiff(diffInput("/etc"), context)).rejects.toThrow(
+			"Unknown workspace: /etc"
+		);
 		await expect(
-			getDiff({ workspaceId: "/etc", number: 7 }, context)
-		).rejects.toThrow("Unknown workspace: /etc");
-		await expect(
-			getDiff({ workspaceId: nextWorkspace(), number: 0 }, context)
+			getDiff(diffInput(nextWorkspace(), { number: 0 }), context)
 		).rejects.toThrow("Invalid pull request number.");
+		await expect(
+			getDiff(diffInput(nextWorkspace(), { headSha: "abc" }), context)
+		).rejects.toThrow("Invalid head commit.");
 	});
 });

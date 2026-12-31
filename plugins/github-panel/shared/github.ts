@@ -248,7 +248,9 @@ export const diffRpc = defineRpc({
 	name: "github.diff",
 	input: z.object({
 		workspaceId: z.string().min(1),
+		repository: repositoryRef,
 		number: z.number().int().positive(),
+		headSha: z.string().regex(COMMIT_SHA_PATTERN),
 	}),
 	output: z.object({
 		files: z.array(diffFile),

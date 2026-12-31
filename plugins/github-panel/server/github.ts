@@ -51,6 +51,8 @@ const COMMENTS_MAX_BUFFER =
 	COMMENT_LIMIT * MAX_COMMENT_CHARS * JSON_BYTES_PER_CHAR + 4 * 1024 * 1024;
 const REPOSITORY_CHANGED =
 	"The repository changed since this item was loaded. Refresh the panel and try again.";
+const PR_REVISION_CHANGED =
+	"The pull request changed since it was loaded. Refresh the panel and try again.";
 const COMMENT_MAYBE_POSTED =
 	"The comment may have been posted. Check the thread before retrying.";
 const EDIT_MAYBE_APPLIED =
@@ -1047,24 +1049,35 @@ function truncatePatch(rawPatch: unknown): {
 	};
 }
 
+function assertPrHeadMatches(actual: string, expected: string) {
+	if (actual.toLowerCase() !== expected.toLowerCase()) {
+		throw new Error(PR_REVISION_CHANGED);
+	}
+}
+
 export async function getDiff(
-	{ workspaceId, number }: RpcInput<typeof diffRpc>,
+	{ workspaceId, repository, number, headSha }: RpcInput<typeof diffRpc>,
 	context: PluginHandlerContext
 ): Promise<RpcOutput<typeof diffRpc>> {
 	const cwd = await directoryOf(context, workspaceId);
 	if (!(Number.isSafeInteger(number) && number > 0)) {
 		throw new Error("Invalid pull request number.");
 	}
-	const [{ owner, name, hostname }, pr] = await Promise.all([
-		resolveRepo(cwd),
-		gh<Raw>(cwd, [
-			"pr",
-			"view",
-			String(number),
-			"--json",
-			"additions,deletions,changedFiles,url",
-		]),
+	if (!COMMIT_SHA_PATTERN.test(headSha)) {
+		throw new Error("Invalid head commit.");
+	}
+	const { owner, name, hostname } = await resolveVerifiedRepo(cwd, repository);
+	const repoSlug = `${hostname}/${owner}/${name}`;
+	const pr = await gh<Raw>(cwd, [
+		"pr",
+		"view",
+		String(number),
+		"--repo",
+		repoSlug,
+		"--json",
+		"additions,deletions,changedFiles,url,headRefOid",
 	]);
+	assertPrHeadMatches(String(pr.headRefOid ?? ""), headSha);
 	const rawFiles = await gh<Raw[]>(
 		cwd,
 		[
@@ -1075,6 +1088,16 @@ export async function getDiff(
 		],
 		GH_MAX_BUFFER * 2
 	);
+	const latest = await gh<Raw>(cwd, [
+		"pr",
+		"view",
+		String(number),
+		"--repo",
+		repoSlug,
+		"--json",
+		"headRefOid",
+	]);
+	assertPrHeadMatches(String(latest.headRefOid ?? ""), headSha);
 	const allFiles = Array.isArray(rawFiles) ? rawFiles : [];
 	const totalFiles =
 		typeof pr.changedFiles === "number"

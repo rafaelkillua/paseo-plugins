@@ -1,7 +1,6 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { DiffFile, PullRequest, RepositoryRef } from "../shared/github";
 import { diffRpc, MAX_DIFF_LINES } from "../shared/github";
@@ -12,7 +11,7 @@ import {
 	prFilesUrl,
 	tintColor,
 } from "./diff-parse";
-import { githubDiffKey } from "./query-keys";
+import { diffQueryOptions } from "./diff-state";
 import type { PluginTheme, Scope } from "./ui";
 import { Button, fontSize, hoverStyle, Note } from "./ui";
 
@@ -356,38 +355,22 @@ export function DiffDialog({
 	scope,
 	pr,
 	repository,
+	expandedFiles,
+	onToggleFile,
 	onBack,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	pr: PullRequest;
 	repository: RepositoryRef;
+	expandedFiles: ReadonlySet<string>;
+	onToggleFile: (filename: string) => void;
 	onBack: () => void;
 }) {
 	const fetchDiff = useRpc(diffRpc);
-	const query = useQuery({
-		queryKey: githubDiffKey({
-			scope,
-			repository,
-			number: pr.number,
-			headSha: pr.headSha,
-		}),
-		queryFn: () =>
-			fetchDiff({ workspaceId: scope.workspaceId, number: pr.number }),
-		staleTime: 0,
-	});
-	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-	const toggleFile = (filename: string) => {
-		setExpanded((current) => {
-			const next = new Set(current);
-			if (next.has(filename)) {
-				next.delete(filename);
-			} else {
-				next.add(filename);
-			}
-			return next;
-		});
-	};
+	const query = useQuery(
+		diffQueryOptions({ scope, repository, pr, fetchDiff })
+	);
 
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
@@ -459,11 +442,11 @@ export function DiffDialog({
 			) : null}
 			{data?.files.map((file) => (
 				<DiffFileCard
-					expanded={expanded.has(file.filename)}
+					expanded={expandedFiles.has(file.filename)}
 					file={file}
 					filesUrl={filesUrl}
 					key={file.filename}
-					onToggle={() => toggleFile(file.filename)}
+					onToggle={() => onToggleFile(file.filename)}
 					theme={theme}
 				/>
 			))}

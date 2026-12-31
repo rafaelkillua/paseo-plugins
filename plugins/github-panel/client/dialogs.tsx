@@ -10,7 +10,7 @@ import {
 	Text,
 	View,
 } from "react-native";
-import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
+import type { PullRequest, RepositoryRef } from "../shared/github";
 import { ciRpc } from "../shared/github";
 import { useAutoRefresh } from "./auto-refresh";
 import type { CiReport } from "./ci-state";
@@ -23,6 +23,8 @@ import type {
 import { Comments } from "./comments";
 import { useDetailQuery } from "./detail-query";
 import { DiffDialog } from "./diff";
+import type { Selection } from "./diff-state";
+import { isDiffView, showView, toggleFile } from "./diff-state";
 import type { MergeAction } from "./merge";
 import { ActionRow, MergeConfirmation, useMergeAction } from "./merge";
 import type { CommentTarget } from "./query-keys";
@@ -38,10 +40,6 @@ import {
 	LabelChip,
 	Note,
 } from "./ui";
-
-export type Selection =
-	| { kind: "pr"; item: PullRequest; view: "detail" | "ci" | "diff" }
-	| { kind: "issue"; item: Issue };
 
 function Description({
 	theme,
@@ -430,11 +428,13 @@ function DialogBody({
 			/>
 		);
 	}
-	if (selection.kind === "pr" && selection.view === "diff") {
+	if (isDiffView(selection)) {
 		return (
 			<DiffDialog
+				expandedFiles={selection.expandedFiles}
 				key={`${selection.item.number}:${selection.item.headSha}`}
-				onBack={() => onChange({ ...selection, view: "detail" })}
+				onBack={() => onChange(showView(selection, "detail"))}
+				onToggleFile={(filename) => onChange(toggleFile(selection, filename))}
 				pr={selection.item}
 				repository={repository}
 				scope={scope}
@@ -450,12 +450,12 @@ function DialogBody({
 			mergeAction={mergeAction}
 			onShowCi={() => {
 				if (selection.kind === "pr") {
-					onChange({ ...selection, view: "ci" });
+					onChange(showView(selection, "ci"));
 				}
 			}}
 			onShowDiff={() => {
 				if (selection.kind === "pr") {
-					onChange({ ...selection, view: "diff" });
+					onChange(showView(selection, "diff"));
 				}
 			}}
 			repository={repository}
