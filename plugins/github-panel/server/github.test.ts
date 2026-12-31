@@ -15,6 +15,7 @@ import {
 	getComments,
 	getDetail,
 	listGitHub,
+	mergePullRequest,
 } from "./github";
 
 vi.mock("@getpaseo/plugin/server", () => ({
@@ -232,7 +233,8 @@ describe("gh calls", () => {
 		await getDetail({ workspaceId, kind: "pr", number: 7 }, context);
 		await getCi({ workspaceId, headSha: "abc" }, context);
 		expect(sentArgs()).toEqual([
-			"pr view 7 --json title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles",
+			"repo view --json nameWithOwner,url,viewerPermission,viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
+			"pr view 7 --json title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles,state,isDraft,mergeable,headRefOid",
 			`run list --commit=abc --limit 100 --json ${RUN_FIELDS}`,
 			"run view 1 --json jobs",
 		]);
@@ -1352,5 +1354,234 @@ describe("workflow runs", () => {
 		const failed = await ci();
 		expect(failed.ciState).toBe("passed");
 		expect(failed.runs[0]).toMatchObject({ jobs: [], jobsError: "boom" });
+	});
+});
+
+describe("merge", () => {
+	const sha = "a".repeat(40);
+	const settings = {
+		...repo,
+		viewerPermission: "WRITE",
+		viewerDefaultMergeMethod: "SQUASH",
+		mergeCommitAllowed: true,
+		squashMergeAllowed: true,
+		rebaseMergeAllowed: false,
+	};
+	const pr = {
+		state: "OPEN",
+		isDraft: false,
+		mergeable: "CONFLICTING",
+		headRefOid: sha,
+		baseRefName: "main",
+	};
+	const input = (workspaceId: string) => ({
+		workspaceId,
+		repository,
+		number: 7,
+		headSha: sha,
+		baseRefName: "main",
+		method: "squash" as const,
+	});
+
+	it("reports the allowed methods, the viewer's default first", async () => {
+		fakeGh({ "repo view": settings, "pr view": pr, "api --hostname": [[]] });
+		const detail = await getDetail(
+			{ workspaceId: nextWorkspace(), kind: "pr", number: 7 },
+			context
+		);
+		expect(detail.pr?.merge).toEqual({
+			state: "OPEN",
+			isDraft: false,
+			hasConflicts: true,
+			headSha: sha,
+			viewerCanMerge: true,
+			methods: ["squash", "merge"],
+		});
+	});
+
+	it("drops the methods that the base branch rules forbid", async () => {
+		fakeGh({
+			"repo view": { ...settings, rebaseMergeAllowed: true },
+			"pr view": { ...pr, baseRefName: "release/1" },
+			"api --hostname": [
+				[{ type: "required_linear_history" }],
+				[
+					{
+						type: "pull_request",
+						parameters: { allowed_merge_methods: ["merge", "squash"] },
+					},
+				],
+			],
+		});
+		const detail = await getDetail(
+			{ workspaceId: nextWorkspace(), kind: "pr", number: 7 },
+			context
+		);
+		expect(detail.pr?.merge?.methods).toEqual(["squash"]);
+		expect(sentArgs().at(-1)).toContain(
+			"--paginate --slurp repos/o/r/rules/branches/release%2F1"
+		);
+	});
+
+	it("keeps the detail when the merge settings cannot be read", async () => {
+		fakeGh({ "repo view": new Error("boom"), "pr view": pr });
+		const detail = await getDetail(
+			{ workspaceId: nextWorkspace(), kind: "pr", number: 7 },
+			context
+		);
+		expect(detail.pr?.merge).toBeNull();
+	});
+
+	it("merges only the head commit that was shown", async () => {
+		fakeGh({ "repo view": repo, "pr view": pr });
+		fakeGhWrites({});
+		await mergePullRequest(input(nextWorkspace()), context);
+		const call = writeCalls.at(-1);
+		expect(call?.args.join(" ")).toContain("--method PUT");
+		expect(call?.args).toContain("repos/o/r/pulls/7/merge");
+		expect(JSON.parse(call?.input ?? "")).toEqual({
+			sha,
+			merge_method: "squash",
+		});
+	});
+
+	it("does not merge in another repository", async () => {
+		fakeGh({ "repo view": repo, "pr view": pr });
+		fakeGhWrites({});
+		const before = writeCalls.length;
+		await expect(
+			mergePullRequest(
+				{
+					...input(nextWorkspace()),
+					repository: { ...repository, nameWithOwner: "o/other" },
+				},
+				context
+			)
+		).rejects.toThrow("The repository changed");
+		expect(writeCalls).toHaveLength(before);
+	});
+
+	it.each([
+		["HTTP 405", "GitHub refused the merge"],
+		["HTTP 409", "The branch changed"],
+		["HTTP 502", "may have been merged"],
+		["HTTP 403", "write repository contents"],
+		["HTTP 422", "Nothing was merged"],
+	])("explains a %s failure", async (status, message) => {
+		fakeGh({ "repo view": repo, "pr view": pr });
+		fakeGhWrites({
+			"api --hostname": { code: 1, stderr: `gh: nope (${status})` },
+		});
+		await expect(
+			mergePullRequest(input(nextWorkspace()), context)
+		).rejects.toThrow(message);
+	});
+
+	const detailWith = async (responses: Responses) => {
+		fakeGh({
+			"repo view": settings,
+			"pr view": pr,
+			"api --hostname": [[]],
+			...responses,
+		});
+		const detail = await getDetail(
+			{ workspaceId: nextWorkspace(), kind: "pr", number: 7 },
+			context
+		);
+		return detail.pr?.merge;
+	};
+
+	it("disables merging when the branch rules cannot be read", async () => {
+		await expect(
+			detailWith({ "api --hostname": new Error("HTTP 502") })
+		).resolves.toBeNull();
+	});
+
+	it("treats a plan without rulesets as having no rules", async () => {
+		const error = new Error(
+			"gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+		);
+		const merge = await detailWith({ "api --hostname": error });
+		expect(merge?.methods).toEqual(["squash", "merge"]);
+	});
+
+	it("does not offer merging to a reader, or with unknown conflicts as conflicts", async () => {
+		const merge = await detailWith({
+			"repo view": { ...settings, viewerPermission: "READ" },
+			"pr view": { ...pr, mergeable: "UNKNOWN" },
+		});
+		expect(merge).toMatchObject({
+			viewerCanMerge: false,
+			hasConflicts: false,
+		});
+	});
+
+	it("does not read the rules of a closed pull request", async () => {
+		vi.mocked(execCommand).mockClear();
+		await detailWith({ "pr view": { ...pr, state: "CLOSED" } });
+		expect(sentArgs().join()).not.toContain("rules/branches");
+	});
+
+	it("does not merge into a retargeted base branch", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": { ...pr, baseRefName: "release" },
+		});
+		fakeGhWrites({});
+		const before = writeCalls.length;
+		await expect(
+			mergePullRequest(input(nextWorkspace()), context)
+		).rejects.toThrow("The base branch changed");
+		expect(writeCalls).toHaveLength(before);
+	});
+
+	it("rejects a head commit that is not a full object id", async () => {
+		await expect(
+			mergePullRequest({ ...input(nextWorkspace()), headSha: "abc" }, context)
+		).rejects.toThrow("Invalid head commit.");
+	});
+
+	it("rejects an unknown workspace", async () => {
+		await expect(mergePullRequest(input("/etc"), context)).rejects.toThrow(
+			"Unknown workspace: /etc"
+		);
+	});
+
+	it.each([
+		["succeeds", {}],
+		["fails", { code: 1, stderr: "gh: no (HTTP 405)" }],
+	])("drops the cached list when the merge %s", async (_name, reply) => {
+		fakeGh({ "repo view": repo, "pr view": pr });
+		fakeGhWrites({ "api --hostname": reply });
+		const workspaceId = nextWorkspace();
+		await list(workspaceId);
+		await mergePullRequest(input(workspaceId), context).catch(() => undefined);
+		vi.mocked(execCommand).mockClear();
+		await list(workspaceId);
+		expect(sentArgs().join()).toContain("pr list");
+	});
+
+	it("reports a gh that cannot start", async () => {
+		fakeGh({ "repo view": repo, "pr view": pr });
+		fakeGhWrites({ "api --hostname": { error: new Error("ENOENT") } });
+		await expect(
+			mergePullRequest(input(nextWorkspace()), context)
+		).rejects.toThrow("the pull request was not merged");
+	});
+
+	it("says a timed out merge may have been applied", async () => {
+		vi.useFakeTimers();
+		try {
+			fakeGh({ "repo view": repo, "pr view": pr });
+			fakeGhWrites({ "api --hostname": { hold: true } });
+			const result = expect(
+				mergePullRequest(input(nextWorkspace()), context)
+			).rejects.toThrow("may have been merged");
+			await vi.advanceTimersByTimeAsync(15_000);
+			await result;
+			expect(terminateProcess).toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

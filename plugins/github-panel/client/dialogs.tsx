@@ -11,7 +11,7 @@ import {
 	View,
 } from "react-native";
 import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
-import { ciRpc, detailRpc } from "../shared/github";
+import { ciRpc } from "../shared/github";
 import { useAutoRefresh } from "./auto-refresh";
 import type { CiReport } from "./ci-state";
 import { useCommentActions } from "./comment-actions";
@@ -21,8 +21,11 @@ import type {
 	CommentInput,
 } from "./comments";
 import { Comments } from "./comments";
+import { useDetailQuery } from "./detail-query";
+import type { MergeAction } from "./merge";
+import { ActionRow, MergeConfirmation, useMergeAction } from "./merge";
 import type { CommentTarget } from "./query-keys";
-import { githubCiKey, githubDetailKey } from "./query-keys";
+import { githubCiKey } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
@@ -74,6 +77,7 @@ function DetailDialog({
 	edit,
 	deletion,
 	repository,
+	mergeAction,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
@@ -83,8 +87,8 @@ function DetailDialog({
 	edit: CommentEditInput;
 	deletion: CommentDeleteInput;
 	repository: RepositoryRef;
+	mergeAction: MergeAction;
 }) {
-	const detail = useRpc(detailRpc);
 	const { number, url } = selection.item;
 	const target: CommentTarget = {
 		scope,
@@ -92,11 +96,7 @@ function DetailDialog({
 		number,
 		repository,
 	};
-	const query = useQuery({
-		queryKey: githubDetailKey(target),
-		queryFn: () =>
-			detail({ workspaceId: scope.workspaceId, kind: selection.kind, number }),
-	});
+	const query = useDetailQuery(target);
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
 	const { data } = query;
@@ -145,7 +145,24 @@ function DetailDialog({
 					<LabelChip key={label.name} label={label} theme={theme} />
 				))}
 			</View>
-			<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+			<ActionRow
+				fetching={query.isFetching}
+				loading={query.isPending}
+				merge={data?.pr?.merge ?? null}
+				onMerge={() => {
+					const pr = data?.pr;
+					if (pr?.merge) {
+						mergeAction.open(target, {
+							baseRefName: pr.baseRefName,
+							headRefName: pr.headRefName,
+							headSha: pr.merge.headSha,
+							methods: pr.merge.methods,
+						});
+					}
+				}}
+				showMerge={selection.kind === "pr"}
+				theme={theme}
+			>
 				<Button
 					icon="ExternalLink"
 					label="Open on GitHub"
@@ -153,9 +170,14 @@ function DetailDialog({
 					theme={theme}
 				/>
 				{selection.kind === "pr" ? (
-					<Button label="View CI" onPress={onShowCi} theme={theme} />
+					<Button
+						icon="Activity"
+						label="View CI"
+						onPress={onShowCi}
+						theme={theme}
+					/>
 				) : null}
-			</View>
+			</ActionRow>
 			<Description body={data?.body} error={query.error} theme={theme} />
 			<Comments
 				comment={comment}
@@ -373,6 +395,7 @@ function DialogBody({
 	edit,
 	deletion,
 	repository,
+	mergeAction,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
@@ -383,6 +406,7 @@ function DialogBody({
 	edit: CommentEditInput;
 	deletion: CommentDeleteInput;
 	repository: RepositoryRef;
+	mergeAction: MergeAction;
 }) {
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
@@ -400,6 +424,7 @@ function DialogBody({
 			comment={comment}
 			deletion={deletion}
 			edit={edit}
+			mergeAction={mergeAction}
 			onShowCi={() => {
 				if (selection.kind === "pr") {
 					onChange({ ...selection, view: "ci" });
@@ -423,6 +448,7 @@ function Dialog({
 	title,
 	open,
 	onClose,
+	overlay,
 	children,
 }: {
 	theme: PluginTheme;
@@ -430,6 +456,8 @@ function Dialog({
 	title: string;
 	open: boolean;
 	onClose: () => void;
+	/** Covers the dialog, inside its own modal layer. */
+	overlay: ReactNode;
 	children: ReactNode;
 }) {
 	if (compact) {
@@ -454,6 +482,7 @@ function Dialog({
 					>
 						{children}
 					</ScrollView>
+					{overlay}
 				</Modal.Content>
 			</Modal>
 		);
@@ -527,6 +556,7 @@ function Dialog({
 					>
 						{children}
 					</ScrollView>
+					{overlay}
 				</View>
 			</View>
 		</RNModal>
@@ -559,11 +589,23 @@ export function SelectionModal({
 			}
 		: null;
 	const { comment, deletion, edit } = useCommentActions(target);
+	const mergeAction = useMergeAction();
+	const { confirmation } = mergeAction;
 	return (
 		<Dialog
 			compact={compact}
-			onClose={() => onChange(null)}
+			// Escape and the close button dismiss the confirmation first.
+			onClose={() => (confirmation ? mergeAction.close() : onChange(null))}
 			open={selection !== null}
+			overlay={
+				confirmation ? (
+					<MergeConfirmation
+						action={mergeAction}
+						confirmation={confirmation}
+						theme={theme}
+					/>
+				) : null
+			}
 			theme={theme}
 			title={modalTitle(selection)}
 		>
@@ -572,6 +614,7 @@ export function SelectionModal({
 					comment={comment}
 					deletion={deletion}
 					edit={edit}
+					mergeAction={mergeAction}
 					onChange={onChange}
 					onCiReport={onCiReport}
 					repository={repository}

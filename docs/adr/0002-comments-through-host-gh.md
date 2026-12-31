@@ -10,6 +10,6 @@ The github-panel plugin needs pull requests, issues, comments and workflow runs 
 ## Consequences
 
 - `gh` must be installed and authenticated on the daemon host.
-- Other write actions (merge, editing an issue or pull request, close, rerun) remain out of scope; adding one needs a new ADR. Editing and deleting conversation comments are covered by [ADR 0003](0003-edit-comments-through-host-gh.md) and [ADR 0004](0004-delete-comments-through-host-gh.md).
+- Other write actions (editing an issue or pull request, close, rerun) remain out of scope; adding one needs a new ADR. Merging is covered by [ADR 0005](0005-merge-pull-requests-through-host-gh.md). Editing and deleting conversation comments are covered by [ADR 0003](0003-edit-comments-through-host-gh.md) and [ADR 0004](0004-delete-comments-through-host-gh.md).
 - Comments are read by resolving the repository and host with `gh repo view --json nameWithOwner,url`, then calling `gh api graphql --hostname <host>` with `comments(last: 100)`, oldest first. The query asks only for the latest 100 comments, so large threads do not have to be read in full. Minimized state and reason are shown in the UI. Reviews and inline diff comments are out of scope.
 - The comment body is sent on stdin with `--body-file -`, so long comments do not hit OS command-line limits.

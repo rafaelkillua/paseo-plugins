@@ -17,10 +17,14 @@ import type {
 	Kind,
 	Label,
 	listRpc,
+	MergeInfo,
+	MergeMethod,
+	mergeRpc,
 	RepositoryRef,
 } from "../shared/github";
 import {
 	COMMENT_LIMIT,
+	COMMIT_SHA_PATTERN,
 	LIST_LIMIT,
 	MAX_COMMENT_CHARS,
 	repositoryKey,
@@ -48,6 +52,8 @@ const EDIT_MAYBE_APPLIED =
 	"The edit may have been applied. Check the thread before retrying.";
 const DELETE_MAYBE_DELETED =
 	"The comment may have been deleted. Check the thread before retrying.";
+const MERGE_MAYBE_APPLIED =
+	"The pull request may have been merged. Check it before retrying.";
 const HEX_COLOR = /^[0-9a-f]{6}$/iu;
 const RUN_FIELDS =
 	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
@@ -138,6 +144,29 @@ const DELETE_MESSAGES: GhWriteMessages = {
 		detail
 			? `Could not delete the comment: ${detail}\n\n${DELETE_MAYBE_DELETED}`
 			: `Could not delete the comment. ${DELETE_MAYBE_DELETED}`,
+};
+
+const MERGE_MESSAGES: GhWriteMessages = {
+	timeout: `Merging timed out. ${MERGE_MAYBE_APPLIED}`,
+	spawn: "Could not start gh; the pull request was not merged.",
+	failure: (detail) => {
+		if (detail === "HTTP 403") {
+			return "GitHub refused the merge (HTTP 403). Check that the gh token can write repository contents and that branch protection lets you merge.";
+		}
+		if (detail === "HTTP 405") {
+			return "GitHub refused the merge (HTTP 405). Check conflicts, required checks, reviews and merge queue rules.";
+		}
+		if (detail === "HTTP 409") {
+			return "The branch changed since this pull request was loaded (HTTP 409). Review the new commits and try again.";
+		}
+		// Any other 4xx is a rejection too: nothing was merged.
+		if (detail.startsWith("HTTP 4")) {
+			return `GitHub refused the merge (${detail}). Nothing was merged.`;
+		}
+		return detail
+			? `Could not merge the pull request: ${detail}\n\n${MERGE_MAYBE_APPLIED}`
+			: `Could not merge the pull request. ${MERGE_MAYBE_APPLIED}`;
+	},
 };
 
 const HTTP_STATUS_PATTERN = /\bHTTP\s+(?<status>[1-5]\d{2})\b/iu;
@@ -487,6 +516,99 @@ export async function listGitHub(
 	return pending;
 }
 
+const MERGE_PERMISSIONS = new Set(["ADMIN", "MAINTAIN", "WRITE"]);
+
+/** Free private repositories have no rulesets and answer the rules read with this. */
+const NO_RULESETS_PATTERN = /Upgrade to GitHub .*\(HTTP 403\)/iu;
+
+async function readBranchRules(
+	cwd: string,
+	repo: Raw,
+	baseRefName: string
+): Promise<Raw[]> {
+	const { owner, name, hostname } = repoLocation(repo);
+	try {
+		// Organization and repository rules can exceed one page.
+		const pages = await gh<Raw[][]>(cwd, [
+			"api",
+			"--hostname",
+			hostname,
+			"--paginate",
+			"--slurp",
+			`repos/${owner}/${name}/rules/branches/${encodeURIComponent(baseRefName)}`,
+		]);
+		return pages.flat();
+	} catch (error) {
+		if (NO_RULESETS_PATTERN.test((error as Error).message)) {
+			return [];
+		}
+		throw error;
+	}
+}
+
+/** Rulesets of the base branch can narrow the repository settings. */
+function applyBranchRules(methods: MergeMethod[], rules: Raw[]): MergeMethod[] {
+	return rules.reduce<MergeMethod[]>((left, rule) => {
+		if (rule.type === "required_linear_history") {
+			return left.filter((method) => method !== "merge");
+		}
+		const allowed = rule.parameters?.allowed_merge_methods;
+		return rule.type === "pull_request" && Array.isArray(allowed)
+			? left.filter((method) =>
+					allowed.some((value) => String(value).toLowerCase() === method)
+				)
+			: left;
+	}, methods);
+}
+
+/** `null` disables merging; the rest of the detail must still load. */
+async function readMergeInfo(
+	cwd: string,
+	pr: Raw,
+	settings: Promise<Raw | null>
+): Promise<MergeInfo | null> {
+	const repo = await settings;
+	const state = String(pr.state ?? "");
+	const headSha = String(pr.headRefOid ?? "");
+	const baseRefName = String(pr.baseRefName ?? "");
+	if (
+		!(repo && baseRefName && COMMIT_SHA_PATTERN.test(headSha)) ||
+		(state !== "OPEN" && state !== "CLOSED" && state !== "MERGED")
+	) {
+		return null;
+	}
+	const allowed: [MergeMethod, unknown][] = [
+		["merge", repo.mergeCommitAllowed],
+		["squash", repo.squashMergeAllowed],
+		["rebase", repo.rebaseMergeAllowed],
+	];
+	const preferred = String(repo.viewerDefaultMergeMethod ?? "").toLowerCase();
+	const methods = allowed
+		.filter(([, isAllowed]) => isAllowed === true)
+		.map(([method]) => method)
+		.sort((a, b) => Number(b === preferred) - Number(a === preferred));
+	let offered = methods;
+	if (state === "OPEN") {
+		try {
+			offered = applyBranchRules(
+				methods,
+				await readBranchRules(cwd, repo, baseRefName)
+			);
+		} catch {
+			// Unknown rules: offer nothing rather than a forbidden method.
+			return null;
+		}
+	}
+	return {
+		state,
+		isDraft: Boolean(pr.isDraft),
+		hasConflicts: pr.mergeable === "CONFLICTING",
+		headSha,
+		viewerCanMerge: MERGE_PERMISSIONS.has(String(repo.viewerPermission)),
+		methods: offered,
+	};
+}
+
 export async function getDetail(
 	{ workspaceId, kind, number }: RpcInput<typeof detailRpc>,
 	context: PluginHandlerContext
@@ -494,8 +616,17 @@ export async function getDetail(
 	const cwd = await directoryOf(context, workspaceId);
 	const fields =
 		kind === "pr"
-			? "title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles"
+			? "title,body,author,labels,headRefName,baseRefName,additions,deletions,changedFiles,state,isDraft,mergeable,headRefOid"
 			: "title,body,author,labels";
+	const settings =
+		kind === "pr"
+			? gh(cwd, [
+					"repo",
+					"view",
+					"--json",
+					"nameWithOwner,url,viewerPermission,viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
+				]).catch(() => null)
+			: Promise.resolve(null);
 	const data: Raw = await gh(cwd, [
 		kind,
 		"view",
@@ -517,6 +648,7 @@ export async function getDetail(
 						additions: Number(data.additions ?? 0),
 						deletions: Number(data.deletions ?? 0),
 						changedFiles: Number(data.changedFiles ?? 0),
+						merge: await readMergeInfo(cwd, data, settings),
 					}
 				: null,
 	};
@@ -726,6 +858,67 @@ export async function deleteComment(
 		return {};
 	} finally {
 		// A delete changes the thread; never serve a stale list.
+		invalidateListCache(cwd);
+	}
+}
+
+export async function mergePullRequest(
+	{
+		workspaceId,
+		repository,
+		number,
+		headSha,
+		baseRefName,
+		method,
+	}: RpcInput<typeof mergeRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof mergeRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	if (!(Number.isSafeInteger(number) && number > 0)) {
+		throw new Error("Invalid pull request number.");
+	}
+	if (!COMMIT_SHA_PATTERN.test(headSha)) {
+		throw new Error("Invalid head commit.");
+	}
+	try {
+		const { owner, name, hostname } = await resolveVerifiedRepo(
+			cwd,
+			repository
+		);
+		// The merge API pins the head commit only, so the base is checked here.
+		const current: Raw = await gh(cwd, [
+			"pr",
+			"view",
+			String(number),
+			"--json",
+			"baseRefName",
+		]);
+		if (current.baseRefName !== baseRefName) {
+			throw new Error(
+				"The base branch changed since this pull request was loaded. Nothing was merged; review it and try again."
+			);
+		}
+		// The REST call, unlike `gh pr merge`, never touches the local checkout.
+		await ghWrite(
+			cwd,
+			[
+				"api",
+				"--hostname",
+				hostname,
+				"--method",
+				"PUT",
+				"--header",
+				"Content-Type: application/json",
+				`repos/${owner}/${name}/pulls/${number}/merge`,
+				"--input",
+				"-",
+			],
+			JSON.stringify({ sha: headSha, merge_method: method }),
+			MERGE_MESSAGES
+		);
+		return {};
+	} finally {
+		// Even a timeout may have merged it; never keep the old list.
 		invalidateListCache(cwd);
 	}
 }
