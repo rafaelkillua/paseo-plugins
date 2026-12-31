@@ -29,6 +29,7 @@ export function fontSize(theme: PluginTheme) {
 		sm: theme.fontSize?.sm ?? 12,
 		base: theme.fontSize?.base ?? 14,
 		lg: theme.fontSize?.lg ?? 16,
+		code: theme.fontSize?.code ?? 12,
 	};
 }
 

@@ -11,8 +11,11 @@ import type {
 	Comment,
 	ciRpc,
 	commentsRpc,
+	DiffFile,
+	DiffFileStatus,
 	deleteCommentRpc,
 	detailRpc,
+	diffRpc,
 	editCommentRpc,
 	Kind,
 	Label,
@@ -27,6 +30,8 @@ import {
 	COMMIT_SHA_PATTERN,
 	LIST_LIMIT,
 	MAX_COMMENT_CHARS,
+	MAX_DIFF_FILES,
+	MAX_DIFF_LINES,
 	repositoryKey,
 } from "../shared/github";
 
@@ -1005,4 +1010,109 @@ export async function getCi(
 	);
 
 	return { updatedAt: Date.now(), runsReadAt, ciState, runs };
+}
+
+const DIFF_FILE_STATUSES = new Set<DiffFileStatus>([
+	"added",
+	"removed",
+	"modified",
+	"renamed",
+	"copied",
+	"changed",
+	"unchanged",
+]);
+
+function normalizeDiffStatus(value: unknown): DiffFileStatus {
+	const status = String(value ?? "");
+	return DIFF_FILE_STATUSES.has(status as DiffFileStatus)
+		? (status as DiffFileStatus)
+		: "modified";
+}
+
+function truncatePatch(rawPatch: unknown): {
+	patch: string | null;
+	patchCut: boolean;
+} {
+	if (typeof rawPatch !== "string" || rawPatch.length === 0) {
+		return { patch: null, patchCut: false };
+	}
+	const normalized = rawPatch.endsWith("\n") ? rawPatch.slice(0, -1) : rawPatch;
+	const lines = normalized.split("\n");
+	if (lines.length <= MAX_DIFF_LINES) {
+		return { patch: normalized, patchCut: false };
+	}
+	return {
+		patch: lines.slice(0, MAX_DIFF_LINES).join("\n"),
+		patchCut: true,
+	};
+}
+
+export async function getDiff(
+	{ workspaceId, number }: RpcInput<typeof diffRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof diffRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	if (!(Number.isSafeInteger(number) && number > 0)) {
+		throw new Error("Invalid pull request number.");
+	}
+	const [{ owner, name, hostname }, pr] = await Promise.all([
+		resolveRepo(cwd),
+		gh<Raw>(cwd, [
+			"pr",
+			"view",
+			String(number),
+			"--json",
+			"additions,deletions,changedFiles,url",
+		]),
+	]);
+	const rawFiles = await gh<Raw[]>(
+		cwd,
+		[
+			"api",
+			"--hostname",
+			hostname,
+			`repos/${owner}/${name}/pulls/${number}/files?per_page=${MAX_DIFF_FILES}`,
+		],
+		GH_MAX_BUFFER * 2
+	);
+	const allFiles = Array.isArray(rawFiles) ? rawFiles : [];
+	const totalFiles =
+		typeof pr.changedFiles === "number"
+			? Math.max(pr.changedFiles, allFiles.length)
+			: allFiles.length;
+	const additions =
+		typeof pr.additions === "number"
+			? pr.additions
+			: allFiles.reduce((sum, file) => sum + Number(file.additions ?? 0), 0);
+	const deletions =
+		typeof pr.deletions === "number"
+			? pr.deletions
+			: allFiles.reduce((sum, file) => sum + Number(file.deletions ?? 0), 0);
+	const url =
+		typeof pr.url === "string" && pr.url
+			? pr.url
+			: `https://${hostname}/${owner}/${name}/pull/${number}`;
+	const files: DiffFile[] = allFiles.slice(0, MAX_DIFF_FILES).map((file) => {
+		const { patch, patchCut } = truncatePatch(file.patch);
+		return {
+			filename: String(file.filename ?? ""),
+			previousFilename: file.previous_filename
+				? String(file.previous_filename)
+				: null,
+			status: normalizeDiffStatus(file.status),
+			additions: Number(file.additions ?? 0),
+			deletions: Number(file.deletions ?? 0),
+			patch,
+			patchCut,
+			url: String(file.blob_url ?? ""),
+		};
+	});
+	return {
+		files,
+		totalFiles,
+		additions,
+		deletions,
+		filesCut: totalFiles > MAX_DIFF_FILES || allFiles.length > MAX_DIFF_FILES,
+		url,
+	};
 }

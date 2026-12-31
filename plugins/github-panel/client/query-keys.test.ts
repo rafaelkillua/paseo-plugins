@@ -4,6 +4,7 @@ import {
 	githubCiKey,
 	githubCommentsKey,
 	githubDetailKey,
+	githubDiffKey,
 	githubListKey,
 	invalidateCommentQueries,
 } from "./query-keys";
@@ -49,6 +50,36 @@ describe("query keys", () => {
 				repository: sameNameOnGitHub.repository,
 				number: 7,
 				headSha: "abc",
+			})
+		);
+		expect(
+			githubDiffKey({
+				scope,
+				repository,
+				number: 7,
+				headSha: "abc",
+			})
+		).not.toEqual(
+			githubDiffKey({
+				scope,
+				repository: sameNameOnGitHub.repository,
+				number: 7,
+				headSha: "abc",
+			})
+		);
+		expect(
+			githubDiffKey({
+				scope,
+				repository,
+				number: 7,
+				headSha: "abc",
+			})
+		).not.toEqual(
+			githubDiffKey({
+				scope,
+				repository,
+				number: 7,
+				headSha: "def",
 			})
 		);
 	});

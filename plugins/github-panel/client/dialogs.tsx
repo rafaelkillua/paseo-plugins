@@ -22,6 +22,7 @@ import type {
 } from "./comments";
 import { Comments } from "./comments";
 import { useDetailQuery } from "./detail-query";
+import { DiffDialog } from "./diff";
 import type { MergeAction } from "./merge";
 import { ActionRow, MergeConfirmation, useMergeAction } from "./merge";
 import type { CommentTarget } from "./query-keys";
@@ -39,7 +40,7 @@ import {
 } from "./ui";
 
 export type Selection =
-	| { kind: "pr"; item: PullRequest; view: "detail" | "ci" }
+	| { kind: "pr"; item: PullRequest; view: "detail" | "ci" | "diff" }
 	| { kind: "issue"; item: Issue };
 
 function Description({
@@ -73,6 +74,7 @@ function DetailDialog({
 	scope,
 	selection,
 	onShowCi,
+	onShowDiff,
 	comment,
 	edit,
 	deletion,
@@ -83,6 +85,7 @@ function DetailDialog({
 	scope: Scope;
 	selection: Selection;
 	onShowCi: () => void;
+	onShowDiff: () => void;
 	comment: CommentInput;
 	edit: CommentEditInput;
 	deletion: CommentDeleteInput;
@@ -170,12 +173,20 @@ function DetailDialog({
 					theme={theme}
 				/>
 				{selection.kind === "pr" ? (
-					<Button
-						icon="Activity"
-						label="View CI"
-						onPress={onShowCi}
-						theme={theme}
-					/>
+					<>
+						<Button
+							icon="FileDiff"
+							label="View diff"
+							onPress={onShowDiff}
+							theme={theme}
+						/>
+						<Button
+							icon="Activity"
+							label="View CI"
+							onPress={onShowCi}
+							theme={theme}
+						/>
+					</>
 				) : null}
 			</ActionRow>
 			<Description body={data?.body} error={query.error} theme={theme} />
@@ -419,6 +430,18 @@ function DialogBody({
 			/>
 		);
 	}
+	if (selection.kind === "pr" && selection.view === "diff") {
+		return (
+			<DiffDialog
+				key={`${selection.item.number}:${selection.item.headSha}`}
+				onBack={() => onChange({ ...selection, view: "detail" })}
+				pr={selection.item}
+				repository={repository}
+				scope={scope}
+				theme={theme}
+			/>
+		);
+	}
 	return (
 		<DetailDialog
 			comment={comment}
@@ -428,6 +451,11 @@ function DialogBody({
 			onShowCi={() => {
 				if (selection.kind === "pr") {
 					onChange({ ...selection, view: "ci" });
+				}
+			}}
+			onShowDiff={() => {
+				if (selection.kind === "pr") {
+					onChange({ ...selection, view: "diff" });
 				}
 			}}
 			repository={repository}

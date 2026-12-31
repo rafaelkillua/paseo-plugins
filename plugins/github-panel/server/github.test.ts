@@ -6,7 +6,12 @@ import {
 	terminateProcess,
 } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMMENT_LIMIT, MAX_COMMENT_CHARS } from "../shared/github";
+import {
+	COMMENT_LIMIT,
+	MAX_COMMENT_CHARS,
+	MAX_DIFF_FILES,
+	MAX_DIFF_LINES,
+} from "../shared/github";
 import {
 	addComment,
 	deleteComment,
@@ -14,6 +19,7 @@ import {
 	getCi,
 	getComments,
 	getDetail,
+	getDiff,
 	listGitHub,
 	mergePullRequest,
 } from "./github";
@@ -1583,5 +1589,182 @@ describe("merge", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("pull request diff", () => {
+	it("reads pull request files, summary, statuses and missing patches", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 12,
+				deletions: 3,
+				changedFiles: 3,
+				url: "https://ghe.example.com/o/r/pull/7",
+			},
+			"api --hostname": [
+				{
+					filename: "src/app.ts",
+					status: "modified",
+					additions: 10,
+					deletions: 3,
+					patch: "@@ -1,3 +1,4 @@\n line\n+added",
+					blob_url: "https://ghe.example.com/o/r/blob/abc/src/app.ts",
+				},
+				{
+					filename: "src/new.ts",
+					previous_filename: "src/old.ts",
+					status: "renamed",
+					additions: 2,
+					deletions: 0,
+					patch: "@@ -1 +1,2 @@\n same\n+extra",
+					blob_url: "https://ghe.example.com/o/r/blob/abc/src/new.ts",
+				},
+				{
+					filename: "assets/logo.png",
+					status: "added",
+					additions: 0,
+					deletions: 0,
+					blob_url: "https://ghe.example.com/o/r/blob/abc/assets/logo.png",
+				},
+			],
+		});
+
+		const result = await getDiff(
+			{ workspaceId: nextWorkspace(), number: 7 },
+			context
+		);
+
+		expect(result).toEqual({
+			totalFiles: 3,
+			additions: 12,
+			deletions: 3,
+			filesCut: false,
+			url: "https://ghe.example.com/o/r/pull/7",
+			files: [
+				{
+					filename: "src/app.ts",
+					previousFilename: null,
+					status: "modified",
+					additions: 10,
+					deletions: 3,
+					patch: "@@ -1,3 +1,4 @@\n line\n+added",
+					patchCut: false,
+					url: "https://ghe.example.com/o/r/blob/abc/src/app.ts",
+				},
+				{
+					filename: "src/new.ts",
+					previousFilename: "src/old.ts",
+					status: "renamed",
+					additions: 2,
+					deletions: 0,
+					patch: "@@ -1 +1,2 @@\n same\n+extra",
+					patchCut: false,
+					url: "https://ghe.example.com/o/r/blob/abc/src/new.ts",
+				},
+				{
+					filename: "assets/logo.png",
+					previousFilename: null,
+					status: "added",
+					additions: 0,
+					deletions: 0,
+					patch: null,
+					patchCut: false,
+					url: "https://ghe.example.com/o/r/blob/abc/assets/logo.png",
+				},
+			],
+		});
+		expect(sentArgs()).toContain(
+			`api --hostname ghe.example.com repos/o/r/pulls/7/files?per_page=${MAX_DIFF_FILES}`
+		);
+	});
+
+	it("caps the response at 100 files and marks it truncated", async () => {
+		const rawFiles = Array.from({ length: MAX_DIFF_FILES }, (_, index) => ({
+			filename: `file-${index}.ts`,
+			status: "modified",
+			additions: 1,
+			deletions: 0,
+			patch: "@@ -1 +1 @@\n-a\n+b",
+			blob_url: `https://ghe.example.com/o/r/blob/abc/file-${index}.ts`,
+		}));
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 132,
+				deletions: 0,
+				changedFiles: 132,
+				url: "https://ghe.example.com/o/r/pull/7",
+			},
+			"api --hostname": rawFiles,
+		});
+
+		const result = await getDiff(
+			{ workspaceId: nextWorkspace(), number: 7 },
+			context
+		);
+
+		expect(result.files).toHaveLength(MAX_DIFF_FILES);
+		expect(result.totalFiles).toBe(132);
+		expect(result.filesCut).toBe(true);
+	});
+
+	it("caps each file patch at 500 lines and marks it truncated", async () => {
+		const exactPatch = Array.from(
+			{ length: MAX_DIFF_LINES },
+			(_, i) => `+line ${i + 1}`
+		).join("\n");
+		const longPatch = Array.from(
+			{ length: MAX_DIFF_LINES + 10 },
+			(_, i) => `+line ${i + 1}`
+		).join("\n");
+		fakeGh({
+			"repo view": repo,
+			"pr view": {
+				additions: 1010,
+				deletions: 0,
+				changedFiles: 2,
+				url: "https://ghe.example.com/o/r/pull/7",
+			},
+			"api --hostname": [
+				{
+					filename: "exact.ts",
+					status: "added",
+					additions: 500,
+					deletions: 0,
+					patch: exactPatch,
+					blob_url: "https://ghe.example.com/o/r/blob/abc/exact.ts",
+				},
+				{
+					filename: "long.ts",
+					status: "added",
+					additions: 510,
+					deletions: 0,
+					patch: `${longPatch}\n`,
+					blob_url: "https://ghe.example.com/o/r/blob/abc/long.ts",
+				},
+			],
+		});
+
+		const result = await getDiff(
+			{ workspaceId: nextWorkspace(), number: 7 },
+			context
+		);
+
+		expect(result.files[0]?.patchCut).toBe(false);
+		expect(result.files[0]?.patch?.split("\n")).toHaveLength(MAX_DIFF_LINES);
+		expect(result.files[1]?.patchCut).toBe(true);
+		const truncatedLines = result.files[1]?.patch?.split("\n") ?? [];
+		expect(truncatedLines).toHaveLength(MAX_DIFF_LINES);
+		expect(truncatedLines.at(-1)).toBe(`+line ${MAX_DIFF_LINES}`);
+	});
+
+	it("rejects an unknown workspace and invalid pull request number", async () => {
+		await expect(
+			getDiff({ workspaceId: "/etc", number: 7 }, context)
+		).rejects.toThrow("Unknown workspace: /etc");
+		await expect(
+			getDiff({ workspaceId: nextWorkspace(), number: 0 }, context)
+		).rejects.toThrow("Invalid pull request number.");
 	});
 });

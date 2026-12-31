@@ -6,6 +6,7 @@ import {
 	getCi,
 	getComments,
 	getDetail,
+	getDiff,
 	listGitHub,
 	mergePullRequest,
 } from "./server/github";
@@ -15,6 +16,7 @@ import {
 	commentsRpc,
 	deleteCommentRpc,
 	detailRpc,
+	diffRpc,
 	editCommentRpc,
 	listRpc,
 	mergeRpc,
@@ -24,6 +26,7 @@ export default function contribute(server: PluginServerContext) {
 	server.handle(listRpc, listGitHub);
 	server.handle(detailRpc, getDetail);
 	server.handle(ciRpc, getCi);
+	server.handle(diffRpc, getDiff);
 	server.handle(commentsRpc, getComments);
 	server.handle(addCommentRpc, addComment);
 	server.handle(editCommentRpc, editComment);
