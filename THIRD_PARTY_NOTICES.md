@@ -58,6 +58,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Plugin listing icons
+
+`plugins/github-panel/assets/icon.png` uses the [GitHub Mark](https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png) on a white background. The GitHub Mark is a trademark of GitHub, Inc.
+
+`plugins/vercel-usage/assets/icon.png` uses the Vercel triangle from `plugins/vercel-usage/assets/icon.svg` on a black background. The Vercel logo is a trademark of Vercel, Inc.
+
 ## primer/octicons
 
 The GitHub icon in `plugins/github-panel/index.client.tsx` is `mark-github` from [Octicons](https://github.com/primer/octicons), by GitHub Inc. The GitHub logo is a trademark of GitHub.
