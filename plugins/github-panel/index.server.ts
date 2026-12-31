@@ -1,11 +1,31 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { getCi, getDetail, listGitHub } from "./server/github";
-import { ciRpc, detailRpc, listRpc } from "./shared/github";
+import {
+	addComment,
+	deleteComment,
+	editComment,
+	getCi,
+	getComments,
+	getDetail,
+	listGitHub,
+} from "./server/github";
+import {
+	addCommentRpc,
+	ciRpc,
+	commentsRpc,
+	deleteCommentRpc,
+	detailRpc,
+	editCommentRpc,
+	listRpc,
+} from "./shared/github";
 
 export default function contribute(server: PluginServerContext) {
 	server.handle(listRpc, listGitHub);
 	server.handle(detailRpc, getDetail);
 	server.handle(ciRpc, getCi);
+	server.handle(commentsRpc, getComments);
+	server.handle(addCommentRpc, addComment);
+	server.handle(editCommentRpc, editComment);
+	server.handle(deleteCommentRpc, deleteComment);
 	return () => {
 		// Nothing to dispose.
 	};

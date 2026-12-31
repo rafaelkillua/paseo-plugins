@@ -1,20 +1,53 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { execCommand } from "@getpaseo/plugin/server";
+import {
+	execCommand,
+	spawnProcess,
+	terminateProcess,
+} from "@getpaseo/plugin/server";
 import type {
+	addCommentRpc,
 	CiState,
+	Comment,
 	ciRpc,
+	commentsRpc,
+	deleteCommentRpc,
 	detailRpc,
+	editCommentRpc,
+	Kind,
 	Label,
 	listRpc,
+	RepositoryRef,
 } from "../shared/github";
-import { LIST_LIMIT } from "../shared/github";
+import {
+	COMMENT_LIMIT,
+	LIST_LIMIT,
+	MAX_COMMENT_CHARS,
+	repositoryKey,
+} from "../shared/github";
 
 const EXEC_TIMEOUT_MS = 15_000;
 const CACHE_TTL_MS = 30_000;
 const MAX_CACHE_ENTRIES = 50;
 const MAX_SHOWN_WORKFLOWS = 8;
 const MAX_BODY_CHARS = 40_000;
+const GH_MAX_BUFFER = 10 * 1024 * 1024;
+/**
+ * Worst-case JSON/UTF-8 expansion for one full comments response: each body has
+ * up to MAX_COMMENT_CHARS UTF-16 code units, which can become six ASCII bytes
+ * when JSON-escaped (`\uXXXX`). Metadata fits in the slack.
+ */
+const JSON_BYTES_PER_CHAR = 6;
+const COMMENTS_MAX_BUFFER =
+	COMMENT_LIMIT * MAX_COMMENT_CHARS * JSON_BYTES_PER_CHAR + 4 * 1024 * 1024;
+const REPOSITORY_CHANGED =
+	"The repository changed since this item was loaded. Refresh the panel and try again.";
+const COMMENT_MAYBE_POSTED =
+	"The comment may have been posted. Check the thread before retrying.";
+const EDIT_MAYBE_APPLIED =
+	"The edit may have been applied. Check the thread before retrying.";
+const DELETE_MAYBE_DELETED =
+	"The comment may have been deleted. Check the thread before retrying.";
 const HEX_COLOR = /^[0-9a-f]{6}$/iu;
 const RUN_FIELDS =
 	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
@@ -46,21 +79,136 @@ function ghEnv(): NodeJS.ProcessEnv {
 	return env;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: the shape depends on the `gh` command.
-async function gh(cwd: string, args: string[]): Promise<any> {
+async function ghText(
+	cwd: string,
+	args: string[],
+	maxBuffer = GH_MAX_BUFFER
+): Promise<string> {
 	try {
 		const { stdout } = await execCommand("gh", args, {
 			cwd,
 			env: ghEnv(),
 			timeout: EXEC_TIMEOUT_MS,
-			maxBuffer: 10 * 1024 * 1024,
+			maxBuffer,
 		});
-		const text = String(stdout).trim();
-		return text ? JSON.parse(text) : [];
+		return String(stdout).trim();
 	} catch (error) {
 		const stderr = String((error as Raw).stderr ?? "").trim();
 		throw new Error(stderr || (error as Error).message, { cause: error });
 	}
+}
+
+async function gh<T = Raw>(
+	cwd: string,
+	args: string[],
+	maxBuffer?: number
+): Promise<T> {
+	const text = await ghText(cwd, args, maxBuffer);
+	return (text ? JSON.parse(text) : []) as T;
+}
+
+interface GhWriteMessages {
+	failure: (detail: string) => string;
+	spawn: string;
+	timeout: string;
+}
+
+const POST_MESSAGES: GhWriteMessages = {
+	timeout: `Posting the comment timed out. ${COMMENT_MAYBE_POSTED}`,
+	spawn: "Could not start gh; the comment was not posted.",
+	failure: (detail) =>
+		detail
+			? `Could not post the comment: ${detail}\n\n${COMMENT_MAYBE_POSTED}`
+			: `Could not post the comment. ${COMMENT_MAYBE_POSTED}`,
+};
+
+const EDIT_MESSAGES: GhWriteMessages = {
+	timeout: `Editing the comment timed out. ${EDIT_MAYBE_APPLIED}`,
+	spawn: "Could not start gh; the comment was not edited.",
+	failure: (detail) =>
+		detail
+			? `Could not edit the comment: ${detail}\n\n${EDIT_MAYBE_APPLIED}`
+			: `Could not edit the comment. ${EDIT_MAYBE_APPLIED}`,
+};
+
+const DELETE_MESSAGES: GhWriteMessages = {
+	timeout: `Deleting the comment timed out. ${DELETE_MAYBE_DELETED}`,
+	spawn: "Could not start gh; the comment was not deleted.",
+	failure: (detail) =>
+		detail
+			? `Could not delete the comment: ${detail}\n\n${DELETE_MAYBE_DELETED}`
+			: `Could not delete the comment. ${DELETE_MAYBE_DELETED}`,
+};
+
+const HTTP_STATUS_PATTERN = /\bHTTP\s+(?<status>[1-5]\d{2})\b/iu;
+const POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/u;
+
+/** Only safe, non-payload diagnostic data from stderr may reach the user. */
+function safeWriteDetail(stderr: string): string {
+	const status = stderr.match(HTTP_STATUS_PATTERN)?.groups?.status;
+	return status ? `HTTP ${status}` : "";
+}
+
+/**
+ * Feeds request data through stdin; comment bodies can exceed the OS command-line
+ * limit and must never leak through an error message.
+ */
+function ghWrite(
+	cwd: string,
+	args: string[],
+	input: string,
+	messages: GhWriteMessages
+): Promise<string> {
+	return new Promise((resolve, reject) => {
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const child = spawnProcess("gh", args, {
+			cwd,
+			env: ghEnv(),
+			stdio: "pipe",
+		});
+		const finish = (error?: Error) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			if (timer) {
+				clearTimeout(timer);
+			}
+			if (error) {
+				reject(error);
+			} else {
+				resolve(stdout.trim());
+			}
+		};
+		timer = setTimeout(() => {
+			void Promise.resolve(terminateProcess(child)).catch(() => undefined);
+			finish(new Error(messages.timeout));
+		}, EXEC_TIMEOUT_MS);
+		child.stdout?.on("data", (chunk: Buffer | string) => {
+			stdout += String(chunk);
+		});
+		child.stderr?.on("data", (chunk: Buffer | string) => {
+			stderr += String(chunk);
+		});
+		child.once("error", (error) => {
+			finish(new Error(messages.spawn, { cause: error }));
+		});
+		child.once("close", (code) => {
+			if (code === 0) {
+				finish();
+				return;
+			}
+			finish(new Error(messages.failure(safeWriteDetail(stderr))));
+		});
+		// The child can close before reading stdin, which makes end() emit EPIPE.
+		child.stdin?.on("error", () => {
+			// Ignore it; the close handler reports the failure.
+		});
+		child.stdin?.end(input, "utf8");
+	});
 }
 
 function classify(status: unknown, conclusion: unknown): CiState {
@@ -133,6 +281,56 @@ function labels(raw: unknown): Label[] {
 	}));
 }
 
+function truncateBody(text: string, label: string): string {
+	return text.length > MAX_BODY_CHARS
+		? `${text.slice(0, MAX_BODY_CHARS)}\n\n... (${label} truncated)`
+		: text;
+}
+
+function parseCommentId(value: unknown): number | null {
+	if (typeof value === "number") {
+		return Number.isSafeInteger(value) && value > 0 ? value : null;
+	}
+	if (typeof value === "string" && POSITIVE_INTEGER_PATTERN.test(value)) {
+		const id = Number(value);
+		return Number.isSafeInteger(id) && id > 0 ? id : null;
+	}
+	return null;
+}
+
+function commentDatabaseId(raw: Raw): number | null {
+	for (const value of [raw.fullDatabaseId, raw.databaseId, raw.id]) {
+		const id = parseCommentId(value);
+		if (id !== null) {
+			return id;
+		}
+	}
+	return null;
+}
+
+function toComment(raw: Raw): Comment | null {
+	const databaseId = commentDatabaseId(raw);
+	if (databaseId === null) {
+		return null;
+	}
+	const body = String(raw.body ?? "");
+	const canEdit = Boolean(raw.viewerCanUpdate);
+	return {
+		id: String(raw.id ?? ""),
+		databaseId,
+		author: String(raw.author?.login ?? ""),
+		body: truncateBody(body, "comment"),
+		// Editing a truncated display body would overwrite the rest of the comment.
+		editBody: canEdit && body.length > MAX_BODY_CHARS ? body : null,
+		createdAt: String(raw.createdAt ?? ""),
+		url: String(raw.url ?? ""),
+		isMinimized: Boolean(raw.isMinimized),
+		minimizedReason: raw.minimizedReason ? String(raw.minimizedReason) : null,
+		canEdit,
+		canDelete: Boolean(raw.viewerCanDelete),
+	};
+}
+
 function summary(item: Raw) {
 	return {
 		number: Number(item.number),
@@ -186,12 +384,17 @@ async function fetchList(cwd: string): Promise<ListResult> {
 			"--json",
 			"number,title,url,author,labels,updatedAt",
 		]),
-		gh(cwd, ["run", "list", "--limit", "200", "--json", RUN_FIELDS]).then(
-			(value) => {
-				runsReadAt = Date.now();
-				return value;
-			}
-		),
+		gh<Raw[]>(cwd, [
+			"run",
+			"list",
+			"--limit",
+			"200",
+			"--json",
+			RUN_FIELDS,
+		]).then((value) => {
+			runsReadAt = Date.now();
+			return value;
+		}),
 	]);
 	const message = (r: PromiseSettledResult<unknown>) =>
 		r.status === "rejected" ? String(r.reason?.message ?? r.reason) : null;
@@ -202,6 +405,7 @@ async function fetchList(cwd: string): Promise<ListResult> {
 		repo:
 			repo.status === "fulfilled"
 				? {
+						hostname: hostnameOf(repo.value.url),
 						nameWithOwner: String(repo.value.nameWithOwner ?? ""),
 						url: String(repo.value.url ?? ""),
 					}
@@ -230,6 +434,12 @@ async function fetchList(cwd: string): Promise<ListResult> {
 		issueError: message(issues),
 		runError: message(runs),
 	};
+}
+
+/** A post may change list order or timestamps, including an in-flight list read. */
+function invalidateListCache(cwd: string) {
+	cache.delete(cwd);
+	inFlight.delete(cwd);
 }
 
 /** Drops expired entries, then the oldest ones above the size cap. */
@@ -262,10 +472,16 @@ export async function listGitHub(
 	if (!pending) {
 		pending = fetchList(cwd)
 			.then((result) => {
-				remember(cwd, result);
+				if (inFlight.get(cwd) === pending) {
+					remember(cwd, result);
+				}
 				return result;
 			})
-			.finally(() => inFlight.delete(cwd));
+			.finally(() => {
+				if (inFlight.get(cwd) === pending) {
+					inFlight.delete(cwd);
+				}
+			});
 		inFlight.set(cwd, pending);
 	}
 	return pending;
@@ -290,10 +506,7 @@ export async function getDetail(
 	const body = String(data.body ?? "");
 	return {
 		title: String(data.title ?? ""),
-		body:
-			body.length > MAX_BODY_CHARS
-				? `${body.slice(0, MAX_BODY_CHARS)}\n\n... (description truncated)`
-				: body,
+		body: truncateBody(body, "description"),
 		author: String(data.author?.login ?? ""),
 		labels: labels(data.labels),
 		pr:
@@ -309,6 +522,214 @@ export async function getDetail(
 	};
 }
 
+async function resolveRepo(cwd: string) {
+	const data: Raw = await gh(cwd, [
+		"repo",
+		"view",
+		"--json",
+		"nameWithOwner,url",
+	]);
+	return repoLocation(data);
+}
+
+function hostnameOf(url: unknown): string {
+	try {
+		return new URL(String(url ?? "")).hostname;
+	} catch {
+		return "";
+	}
+}
+
+function repoLocation(data: Raw) {
+	const nameWithOwner = String(data.nameWithOwner ?? "");
+	const slash = nameWithOwner.indexOf("/");
+	if (slash <= 0 || slash === nameWithOwner.length - 1) {
+		throw new Error("Could not read the repository.");
+	}
+	const hostname = hostnameOf(data.url);
+	if (!hostname) {
+		throw new Error("Could not read the repository host.");
+	}
+	return {
+		owner: nameWithOwner.slice(0, slash),
+		name: nameWithOwner.slice(slash + 1),
+		hostname,
+	};
+}
+
+async function resolveVerifiedRepo(cwd: string, expected: RepositoryRef) {
+	const resolved = await resolveRepo(cwd);
+	const actual = repositoryKey({
+		hostname: resolved.hostname,
+		nameWithOwner: `${resolved.owner}/${resolved.name}`,
+	});
+	if (actual !== repositoryKey(expected)) {
+		throw new Error(REPOSITORY_CHANGED);
+	}
+	return resolved;
+}
+
+function commentsQuery(kind: Kind): string {
+	const field = kind === "pr" ? "pullRequest" : "issue";
+	return `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){${field}(number:$number){comments(last:${COMMENT_LIMIT}){nodes{id fullDatabaseId databaseId author{login} body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete}}}}}`;
+}
+
+export async function getComments(
+	{ workspaceId, kind, number }: RpcInput<typeof commentsRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof commentsRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	// `repo view` resolves the repository and host from the workspace directory;
+	// `api` then uses that host explicitly. `comments(last:)` reads only the tail.
+	const { owner, name, hostname } = await resolveRepo(cwd);
+	const data: Raw = await gh(
+		cwd,
+		[
+			"api",
+			"graphql",
+			"--hostname",
+			hostname,
+			"-f",
+			`query=${commentsQuery(kind)}`,
+			"-f",
+			`owner=${owner}`,
+			"-f",
+			`name=${name}`,
+			"-F",
+			`number=${number}`,
+		],
+		COMMENTS_MAX_BUFFER
+	);
+	const field = kind === "pr" ? "pullRequest" : "issue";
+	const nodes = data.data?.repository?.[field]?.comments?.nodes;
+	const list: Raw[] = Array.isArray(nodes) ? nodes : [];
+	// GraphQL already requests only the last COMMENT_LIMIT nodes; slice again as
+	// a defensive cap in case the response contains more than requested.
+	return {
+		comments: list.slice(-COMMENT_LIMIT).flatMap((node) => {
+			const comment = toComment(node);
+			return comment ? [comment] : [];
+		}),
+	};
+}
+
+function validateCommentBody(body: string) {
+	if (!body.trim()) {
+		throw new Error("Comment cannot be empty.");
+	}
+	if (body.length > MAX_COMMENT_CHARS) {
+		throw new Error(`Comment is longer than ${MAX_COMMENT_CHARS} characters.`);
+	}
+}
+
+function validateCommentId(commentId: number) {
+	if (!Number.isSafeInteger(commentId) || commentId <= 0) {
+		throw new Error("Invalid comment id.");
+	}
+}
+
+export async function addComment(
+	{
+		workspaceId,
+		kind,
+		number,
+		repository,
+		body,
+	}: RpcInput<typeof addCommentRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof addCommentRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	validateCommentBody(body);
+	try {
+		await resolveVerifiedRepo(cwd, repository);
+		// Keep Markdown whitespace (for example, indented code blocks) intact.
+		const url = await ghWrite(
+			cwd,
+			[kind, "comment", String(number), "--body-file", "-"],
+			body,
+			POST_MESSAGES
+		);
+		return { url };
+	} finally {
+		// Even a timeout may have posted the comment; never keep the old list.
+		invalidateListCache(cwd);
+	}
+}
+
+export async function editComment(
+	{ workspaceId, repository, commentId, body }: RpcInput<typeof editCommentRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof editCommentRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	validateCommentBody(body);
+	validateCommentId(commentId);
+	try {
+		const { owner, name, hostname } = await resolveVerifiedRepo(
+			cwd,
+			repository
+		);
+		const response = await ghWrite(
+			cwd,
+			[
+				"api",
+				"--hostname",
+				hostname,
+				"--method",
+				"PATCH",
+				"--header",
+				"Content-Type: application/json",
+				`repos/${owner}/${name}/issues/comments/${commentId}`,
+				"--input",
+				"-",
+			],
+			JSON.stringify({ body }),
+			EDIT_MESSAGES
+		);
+		let url = "";
+		try {
+			const data: Raw = response ? JSON.parse(response) : {};
+			url = String(data.html_url ?? "");
+		} catch {
+			url = "";
+		}
+		return { url };
+	} finally {
+		// An edit can change how the item looks; never serve a stale list.
+		invalidateListCache(cwd);
+	}
+}
+
+export async function deleteComment(
+	{ workspaceId, repository, commentId }: RpcInput<typeof deleteCommentRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof deleteCommentRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	validateCommentId(commentId);
+	try {
+		const { owner, name, hostname } = await resolveVerifiedRepo(
+			cwd,
+			repository
+		);
+		await ghWrite(
+			cwd,
+			[
+				"api",
+				"--hostname",
+				hostname,
+				"--method",
+				"DELETE",
+				`repos/${owner}/${name}/issues/comments/${commentId}`,
+			],
+			"",
+			DELETE_MESSAGES
+		);
+		return {};
+	} finally {
+		// A delete changes the thread; never serve a stale list.
+		invalidateListCache(cwd);
+	}
+}
+
 function seconds(startedAt: string, completedAt: string): number | null {
 	const start = Date.parse(startedAt);
 	// gh reports an unfinished job with a year-1 completedAt.
@@ -322,7 +743,7 @@ export async function getCi(
 	context: PluginHandlerContext
 ): Promise<RpcOutput<typeof ciRpc>> {
 	const cwd = await directoryOf(context, workspaceId);
-	const list: Raw[] = await gh(cwd, [
+	const list = await gh<Raw[]>(cwd, [
 		"run",
 		"list",
 		`--commit=${headSha}`,

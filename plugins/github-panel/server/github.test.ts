@@ -1,24 +1,115 @@
+import { EventEmitter } from "node:events";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { execCommand } from "@getpaseo/plugin/server";
+import {
+	execCommand,
+	spawnProcess,
+	terminateProcess,
+} from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getCi, getDetail, listGitHub } from "./github";
+import { COMMENT_LIMIT, MAX_COMMENT_CHARS } from "../shared/github";
+import {
+	addComment,
+	deleteComment,
+	editComment,
+	getCi,
+	getComments,
+	getDetail,
+	listGitHub,
+} from "./github";
 
-vi.mock("@getpaseo/plugin/server", () => ({ execCommand: vi.fn() }));
+vi.mock("@getpaseo/plugin/server", () => ({
+	execCommand: vi.fn(),
+	spawnProcess: vi.fn(),
+	terminateProcess: vi.fn(),
+}));
 
 type Responses = Record<string, unknown>;
+
+function replyFor<T>(
+	replies: Record<string, T>,
+	args: string[]
+): T | undefined {
+	const call = `${args[0]} ${args[1]}`;
+	const key = Object.keys(replies).find(
+		(candidate) => call === candidate || call.startsWith(`${candidate} `)
+	);
+	return key === undefined ? undefined : replies[key];
+}
 
 /** Answers each `gh` call by its "<command> <subcommand>" prefix. An Error value makes the call fail. */
 function fakeGh(responses: Responses) {
 	vi.mocked(execCommand).mockImplementation((_file, args = []) => {
-		const key = `${args[0]} ${args[1]}`;
-		const value = responses[key];
+		const value = replyFor(responses, args);
 		if (value instanceof Error) {
 			return Promise.reject(value);
 		}
+		const stdout = value === undefined ? "" : JSON.stringify(value);
 		return Promise.resolve({
-			stdout: value === undefined ? "" : JSON.stringify(value),
+			stdout,
 			stderr: "",
 		} as never);
+	});
+}
+
+type WriteReply =
+	| string
+	| {
+			stdout?: string;
+			stderr?: string;
+			code?: number | null;
+			error?: Error;
+			stdinError?: Error;
+			hold?: boolean;
+	  };
+
+const writeCalls: { args: string[]; input: string }[] = [];
+
+/** Fakes a `gh` write child process that receives its body on stdin. */
+function fakeGhWrites(replies: Record<string, WriteReply>) {
+	vi.mocked(spawnProcess).mockImplementation((_file, args = []) => {
+		const reply = replyFor(replies, args) ?? {};
+		const child = new EventEmitter() as EventEmitter & {
+			stdin: EventEmitter & {
+				end: (input?: string | Buffer, encoding?: BufferEncoding) => void;
+			};
+			stdout: EventEmitter;
+			stderr: EventEmitter;
+			kill: ReturnType<typeof vi.fn>;
+		};
+		child.stdout = new EventEmitter();
+		child.stderr = new EventEmitter();
+		child.kill = vi.fn();
+		child.stdin = Object.assign(new EventEmitter(), {
+			end: (input?: string | Buffer) => {
+				writeCalls.push({ args, input: String(input ?? "") });
+				if (typeof reply === "object" && reply.hold) {
+					return;
+				}
+				process.nextTick(() => {
+					if (typeof reply === "object" && reply.stdinError) {
+						child.stdin.emit("error", reply.stdinError);
+					}
+					if (typeof reply === "object" && reply.error) {
+						child.emit("error", reply.error);
+						return;
+					}
+					const stdout =
+						typeof reply === "string" ? reply : (reply.stdout ?? "");
+					const stderr = typeof reply === "string" ? "" : (reply.stderr ?? "");
+					if (stdout) {
+						child.stdout.emit("data", stdout);
+					}
+					if (stderr) {
+						child.stderr.emit("data", stderr);
+					}
+					child.emit(
+						"close",
+						typeof reply === "string" ? 0 : (reply.code ?? 0)
+					);
+				});
+			},
+		});
+		return child as never;
 	});
 }
 
@@ -75,11 +166,38 @@ const rawPr = {
 
 const RUN_FIELDS =
 	"databaseId,workflowDatabaseId,workflowName,name,status,conclusion,url,headBranch,headSha,createdAt,event";
+const repo = { nameWithOwner: "o/r", url: "https://ghe.example.com/o/r" };
+const repository = { hostname: "ghe.example.com", nameWithOwner: "o/r" };
+
+function commentsResponse(kind: "pr" | "issue", nodes: unknown[]) {
+	const field = kind === "pr" ? "pullRequest" : "issue";
+	return { data: { repository: { [field]: { comments: { nodes } } } } };
+}
 const sentArgs = () =>
 	vi.mocked(execCommand).mock.calls.map(([, args]) => args.join(" "));
+const sentWriteArgs = () => writeCalls.map((call) => call.args.join(" "));
+const writtenBodies = () => writeCalls.map((call) => call.input);
+
+async function rejection(promise: Promise<unknown>): Promise<Error> {
+	try {
+		await promise;
+	} catch (error) {
+		return error instanceof Error ? error : new Error(String(error));
+	}
+	throw new Error("expected promise to reject");
+}
+
+async function timeoutRejection(promise: Promise<unknown>): Promise<Error> {
+	const settled = rejection(promise);
+	await vi.advanceTimersByTimeAsync(15_000);
+	return settled;
+}
 
 beforeEach(() => {
 	vi.mocked(execCommand).mockReset();
+	vi.mocked(spawnProcess).mockReset();
+	vi.mocked(terminateProcess).mockReset();
+	writeCalls.length = 0;
 });
 
 afterEach(() => {
@@ -90,7 +208,7 @@ afterEach(() => {
 describe("gh calls", () => {
 	it("sends the list commands from the workspace directory without GH_REPO", async () => {
 		vi.stubEnv("GH_REPO", "someone/else");
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		const workspaceId = nextWorkspace();
 		await list(workspaceId);
 		expect(sentArgs()).toEqual([
@@ -121,7 +239,7 @@ describe("gh calls", () => {
 	});
 
 	it("rejects an unknown workspace before it runs gh", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		const workspaceId = "/etc";
 		const error = "Unknown workspace: /etc";
 		await expect(list(workspaceId)).rejects.toThrow(error);
@@ -131,7 +249,20 @@ describe("gh calls", () => {
 		await expect(
 			getCi({ workspaceId, headSha: "abc" }, context)
 		).rejects.toThrow(error);
+		await expect(
+			getComments({ workspaceId, kind: "pr", number: 1 }, context)
+		).rejects.toThrow(error);
+		await expect(
+			addComment(
+				{ repository, workspaceId, kind: "pr", number: 1, body: "hello" },
+				context
+			)
+		).rejects.toThrow(error);
+		await expect(
+			deleteComment({ repository, workspaceId, commentId: 42 }, context)
+		).rejects.toThrow(error);
 		expect(execCommand).not.toHaveBeenCalled();
+		expect(spawnProcess).not.toHaveBeenCalled();
 	});
 });
 
@@ -255,6 +386,7 @@ describe("list mapping", () => {
 		});
 		const result = await list();
 		expect(result.repo).toEqual({
+			hostname: "example.com",
 			nameWithOwner: "o/r",
 			url: "https://example.com/o/r",
 		});
@@ -278,7 +410,7 @@ describe("list mapping", () => {
 
 	it("keeps each failure in its own section, with the gh stderr", async () => {
 		fakeGh({
-			"repo view": { nameWithOwner: "o/r", url: "u" },
+			"repo view": { nameWithOwner: "o/r", url: "https://ghe.example.com/o/r" },
 			"issue list": Object.assign(new Error("Command failed"), {
 				stderr: "issues are disabled\n",
 			}),
@@ -297,12 +429,19 @@ describe("list mapping", () => {
 				return Promise.reject(new Error("Resource not accessible"));
 			}
 			const stdout = command.startsWith("repo view")
-				? JSON.stringify({ nameWithOwner: "o/r", url: "u" })
+				? JSON.stringify({
+						nameWithOwner: "o/r",
+						url: "https://ghe.example.com/o/r",
+					})
 				: "[]";
 			return Promise.resolve({ stdout, stderr: "" } as never);
 		});
 		const result = await list();
-		expect(result.repo).toEqual({ nameWithOwner: "o/r", url: "u" });
+		expect(result.repo).toEqual({
+			hostname: "ghe.example.com",
+			nameWithOwner: "o/r",
+			url: "https://ghe.example.com/o/r",
+		});
 		expect(result.repoError).toBeNull();
 		expect(result).toMatchObject({ prTotal: null, issueTotal: null });
 	});
@@ -338,6 +477,729 @@ describe("list mapping", () => {
 	});
 });
 
+describe("comments", () => {
+	it("reads the latest comments from the workspace, oldest first", async () => {
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("pr", [
+				{
+					id: 1,
+					author: null,
+					body: "first",
+					createdAt: "2026-01-01T00:00:00Z",
+					url: "https://example.com/c/1",
+				},
+				{
+					id: 2,
+					author: { login: "b" },
+					body: "second",
+					createdAt: "2026-01-02T00:00:00Z",
+					url: "https://example.com/c/2",
+				},
+			]),
+		});
+		const workspaceId = nextWorkspace();
+		const result = await getComments(
+			{ workspaceId, kind: "pr", number: 7 },
+			context
+		);
+		const [repoCall, graphCall] = sentArgs();
+		expect(repoCall).toBe("repo view --json nameWithOwner,url");
+		expect(graphCall).toContain("api graphql --hostname ghe.example.com");
+		expect(graphCall).toContain("comments(last:100)");
+		expect(graphCall).toContain("fullDatabaseId");
+		expect(graphCall).toContain("databaseId");
+		expect(graphCall).toContain("createdAt");
+		expect(graphCall).toContain("viewerCanUpdate");
+		expect(graphCall).toContain("viewerCanDelete");
+		expect(graphCall).toContain("pullRequest(number:$number)");
+		expect(graphCall).toContain("owner=o");
+		expect(graphCall).toContain("name=r");
+		expect(graphCall).toContain("number=7");
+		expect(result.comments).toEqual([
+			{
+				id: "1",
+				databaseId: 1,
+				author: "",
+				body: "first",
+				editBody: null,
+				createdAt: "2026-01-01T00:00:00Z",
+				url: "https://example.com/c/1",
+				isMinimized: false,
+				minimizedReason: null,
+				canEdit: false,
+				canDelete: false,
+			},
+			{
+				id: "2",
+				databaseId: 2,
+				author: "b",
+				body: "second",
+				editBody: null,
+				createdAt: "2026-01-02T00:00:00Z",
+				url: "https://example.com/c/2",
+				isMinimized: false,
+				minimizedReason: null,
+				canEdit: false,
+				canDelete: false,
+			},
+		]);
+	});
+
+	it("gives the comments read enough buffer for the full last-100 response", async () => {
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("pr", []),
+		});
+		await getComments(
+			{ workspaceId: nextWorkspace(), kind: "pr", number: 7 },
+			context
+		);
+		const call = vi
+			.mocked(execCommand)
+			.mock.calls.find(
+				([, args]) => args[0] === "api" && args[1] === "graphql"
+			);
+		expect(call?.[2]?.maxBuffer).toBeGreaterThanOrEqual(
+			COMMENT_LIMIT * MAX_COMMENT_CHARS * 6
+		);
+	});
+
+	it("uses fullDatabaseId above 32 bits and skips comments without an id", async () => {
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("issue", [
+				{
+					id: "node-big",
+					fullDatabaseId: "2500000000",
+					databaseId: null,
+					body: "big id",
+				},
+				{ id: "node-missing", body: "no id" },
+				{
+					id: "node-small",
+					databaseId: 12,
+					body: "small id",
+				},
+			]),
+		});
+		const { comments } = await getComments(
+			{ workspaceId: nextWorkspace(), kind: "issue", number: 3 },
+			context
+		);
+		expect(comments.map((item) => item.databaseId)).toEqual([
+			2_500_000_000, 12,
+		]);
+		expect(comments[0]?.body).toBe("big id");
+	});
+
+	it("keeps only the latest 100 comments in oldest-first order", async () => {
+		const all = Array.from({ length: 101 }, (_, index) => ({
+			id: index + 1,
+			author: { login: "u" },
+			body: `c${index + 1}`,
+			createdAt: "2026-01-01T00:00:00Z",
+			url: `https://example.com/c/${index + 1}`,
+		}));
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("issue", all),
+		});
+		const { comments } = await getComments(
+			{ workspaceId: nextWorkspace(), kind: "issue", number: 3 },
+			context
+		);
+		expect(sentArgs()[1]).toContain("issue(number:$number)");
+		expect(sentArgs()[1]).toContain("number=3");
+		expect(comments).toHaveLength(100);
+		expect(comments[0]?.id).toBe("2");
+		expect(comments.at(-1)?.id).toBe("101");
+	});
+
+	it("truncates a long comment body", async () => {
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("issue", [
+				{ id: 1, body: "a".repeat(40_001) },
+			]),
+		});
+		const { comments } = await getComments(
+			{ workspaceId: nextWorkspace(), kind: "issue", number: 3 },
+			context
+		);
+		expect(comments[0]?.body).toBe(
+			`${"a".repeat(40_000)}\n\n... (comment truncated)`
+		);
+		expect(comments[0]?.editBody).toBeNull();
+	});
+
+	it("marks editable comments and keeps the full body when display is truncated", async () => {
+		const body = "a".repeat(40_001);
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("issue", [
+				{
+					id: "node-1",
+					databaseId: 11,
+					author: { login: "me" },
+					body,
+					viewerCanUpdate: true,
+					viewerCanDelete: true,
+				},
+				{
+					id: "node-2",
+					databaseId: 12,
+					body,
+					viewerCanUpdate: false,
+					viewerCanDelete: false,
+				},
+			]),
+		});
+		const { comments } = await getComments(
+			{ workspaceId: nextWorkspace(), kind: "issue", number: 3 },
+			context
+		);
+		expect(comments[0]).toMatchObject({
+			id: "node-1",
+			databaseId: 11,
+			canEdit: true,
+			canDelete: true,
+			editBody: body,
+		});
+		expect(comments[1]).toMatchObject({
+			id: "node-2",
+			databaseId: 12,
+			canEdit: false,
+			canDelete: false,
+			editBody: null,
+		});
+	});
+
+	it("marks minimized comments and keeps their reason", async () => {
+		fakeGh({
+			"repo view": repo,
+			"api graphql": commentsResponse("issue", [
+				{
+					id: 1,
+					body: "hidden",
+					isMinimized: true,
+					minimizedReason: "outdated",
+				},
+			]),
+		});
+		const { comments } = await getComments(
+			{ workspaceId: nextWorkspace(), kind: "issue", number: 3 },
+			context
+		);
+		expect(comments[0]).toMatchObject({
+			isMinimized: true,
+			minimizedReason: "outdated",
+		});
+	});
+
+	it("posts comments on pull requests and issues, then clears the list cache", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"pr comment": "https://example.com/c/1",
+			"issue comment": "https://example.com/c/2",
+		});
+		const workspaceId = nextWorkspace();
+		const cached = await list(workspaceId);
+		expect(await list(workspaceId)).toBe(cached);
+		await expect(
+			addComment(
+				{
+					repository,
+					workspaceId,
+					kind: "pr",
+					number: 7,
+					body: "  looks good  ",
+				},
+				context
+			)
+		).resolves.toEqual({ url: "https://example.com/c/1" });
+		await expect(
+			addComment(
+				{ repository, workspaceId, kind: "issue", number: 3, body: "thanks" },
+				context
+			)
+		).resolves.toEqual({ url: "https://example.com/c/2" });
+		expect(sentWriteArgs()).toEqual([
+			"pr comment 7 --body-file -",
+			"issue comment 3 --body-file -",
+		]);
+		expect(writtenBodies()).toEqual(["  looks good  ", "thanks"]);
+		expect(await list(workspaceId)).not.toBe(cached);
+	});
+
+	it("preserves markdown whitespace in posted comments", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "issue comment": "https://example.com/c/3" });
+		const body = "    const x = 1;\n\n\ttabbed";
+		await addComment(
+			{
+				repository,
+				workspaceId: nextWorkspace(),
+				kind: "issue",
+				number: 3,
+				body,
+			},
+			context
+		);
+		expect(writtenBodies()).toEqual([body]);
+	});
+
+	it("rejects an empty comment and reports safe gh failure", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({});
+		await expect(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body: "  ",
+				},
+				context
+			)
+		).rejects.toThrow("Comment cannot be empty.");
+		expect(execCommand).not.toHaveBeenCalled();
+		expect(spawnProcess).not.toHaveBeenCalled();
+
+		fakeGhWrites({
+			"issue comment": { stderr: "HTTP 403\n", code: 1 },
+		});
+		await expect(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body: "hi",
+				},
+				context
+			)
+		).rejects.toThrow("Could not post the comment: HTTP 403");
+		expect(sentWriteArgs()).toEqual(["issue comment 1 --body-file -"]);
+	});
+
+	it("never includes the comment body from gh stderr", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"issue comment": {
+				stderr: 'HTTP 422: Validation Failed\n{"body":"super-secret-body"}\n',
+				code: 1,
+			},
+		});
+		const body = "super-secret-body";
+		const error = await rejection(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body,
+				},
+				context
+			)
+		);
+		expect(error.message).toContain("Could not post the comment: HTTP 422");
+		expect(error.message).toContain("may have been posted");
+		expect(error.message).not.toContain(body);
+	});
+
+	it("rejects a comment above GitHub's length limit", async () => {
+		fakeGhWrites({});
+		await expect(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body: "a".repeat(65_537),
+				},
+				context
+			)
+		).rejects.toThrow("Comment is longer than 65536 characters.");
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("invalidates the list cache when posting fails", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"issue comment": { stderr: "HTTP 500\n", code: 1 },
+		});
+		const workspaceId = nextWorkspace();
+		const cached = await list(workspaceId);
+		expect(await list(workspaceId)).toBe(cached);
+		await expect(
+			addComment(
+				{ repository, workspaceId, kind: "issue", number: 1, body: "hi" },
+				context
+			)
+		).rejects.toThrow("Could not post the comment: HTTP 500");
+		expect(await list(workspaceId)).not.toBe(cached);
+	});
+
+	it("does not leak the body on timeout and says it may have been posted", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "issue comment": { hold: true } });
+		vi.useFakeTimers();
+		const body = "super-secret-body";
+		const error = await timeoutRejection(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body,
+				},
+				context
+			)
+		);
+		expect(error.message).toContain("may have been posted");
+		expect(error.message).not.toContain(body);
+		expect(sentWriteArgs()).toEqual(["issue comment 1 --body-file -"]);
+		expect(writtenBodies()).toEqual([body]);
+		const child = vi.mocked(spawnProcess).mock.results[0]?.value;
+		expect(terminateProcess).toHaveBeenCalledWith(child);
+	});
+
+	it("ignores stdin errors and reports the close failure", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"issue comment": {
+				stdinError: new Error("EPIPE"),
+				stderr: "write failed\n",
+				code: 1,
+			},
+		});
+		const body = "secret-body";
+		const error = await rejection(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body,
+				},
+				context
+			)
+		);
+		expect(error.message).toContain("may have been posted");
+		expect(error.message).not.toContain("write failed");
+		expect(error.message).not.toContain(body);
+	});
+
+	it("reports a spawn error without leaking the body", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"issue comment": { error: new Error("spawn ENOENT") },
+		});
+		const body = "secret-body";
+		const error = await rejection(
+			addComment(
+				{
+					repository,
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					body,
+				},
+				context
+			)
+		);
+		expect(error.message).toBe(
+			"Could not start gh; the comment was not posted."
+		);
+		expect(error.message).not.toContain(body);
+	});
+});
+
+describe("repository verification", () => {
+	it("refuses to post after the workspace repository changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/other",
+				url: "https://ghe.example.com/o/other",
+			},
+		});
+		fakeGhWrites({ "issue comment": "https://example.com/c/1" });
+		await expect(
+			addComment(
+				{
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					repository,
+					body: "hi",
+				},
+				context
+			)
+		).rejects.toThrow("The repository changed since this item was loaded.");
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("refuses to post when only the repository host changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/r",
+				url: "https://github.com/o/r",
+			},
+		});
+		fakeGhWrites({ "issue comment": "https://example.com/c/1" });
+		await expect(
+			addComment(
+				{
+					workspaceId: nextWorkspace(),
+					kind: "issue",
+					number: 1,
+					repository,
+					body: "hi",
+				},
+				context
+			)
+		).rejects.toThrow("The repository changed since this item was loaded.");
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("refuses to edit a comment after the repository changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/other",
+				url: "https://ghe.example.com/o/other",
+			},
+		});
+		fakeGhWrites({ "api --hostname": "" });
+		await expect(
+			editComment(
+				{
+					workspaceId: nextWorkspace(),
+					repository,
+					commentId: 42,
+					body: "edited",
+				},
+				context
+			)
+		).rejects.toThrow("The repository changed since this item was loaded.");
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("refuses to delete a comment after the repository changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/other",
+				url: "https://ghe.example.com/o/other",
+			},
+		});
+		fakeGhWrites({ "api --hostname": "" });
+		await expect(
+			deleteComment(
+				{
+					workspaceId: nextWorkspace(),
+					repository,
+					commentId: 42,
+				},
+				context
+			)
+		).rejects.toThrow("The repository changed since this item was loaded.");
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+});
+
+describe("editing comments", () => {
+	it("edits a comment on the resolved repository host and sends JSON on stdin", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"api --hostname": JSON.stringify({
+				html_url: "https://ghe.example.com/o/r/issues/3#issuecomment-42",
+			}),
+		});
+		const body = "    const x = 1;\n\n\ttabbed";
+		await expect(
+			editComment(
+				{ repository, workspaceId: nextWorkspace(), commentId: 42, body },
+				context
+			)
+		).resolves.toEqual({
+			url: "https://ghe.example.com/o/r/issues/3#issuecomment-42",
+		});
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+		expect(sentWriteArgs()).toEqual([
+			"api --hostname ghe.example.com --method PATCH --header Content-Type: application/json repos/o/r/issues/comments/42 --input -",
+		]);
+		expect(JSON.parse(writtenBodies()[0] ?? "")).toEqual({ body });
+	});
+
+	it("accepts GitHub's maximum comment length and clears the list cache", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"api --hostname": JSON.stringify({
+				html_url: "https://ghe.example.com/o/r/issues/3#issuecomment-42",
+			}),
+		});
+		const workspaceId = nextWorkspace();
+		const cached = await list(workspaceId);
+		expect(await list(workspaceId)).toBe(cached);
+		const body = "a".repeat(65_536);
+		await editComment(
+			{ repository, workspaceId, commentId: 42, body },
+			context
+		);
+		expect(JSON.parse(writtenBodies()[0] ?? "").body).toBe(body);
+		expect(await list(workspaceId)).not.toBe(cached);
+	});
+
+	it("rejects an empty comment and comments above GitHub's length limit", async () => {
+		const workspaceId = nextWorkspace();
+		await expect(
+			editComment(
+				{ repository, workspaceId, commentId: 1, body: "  " },
+				context
+			)
+		).rejects.toThrow("Comment cannot be empty.");
+		await expect(
+			editComment(
+				{ repository, workspaceId, commentId: 1, body: "a".repeat(65_537) },
+				context
+			)
+		).rejects.toThrow("Comment is longer than 65536 characters.");
+		expect(execCommand).not.toHaveBeenCalled();
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("reports safe gh failure and clears the list cache when editing fails", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"api --hostname": { stderr: "HTTP 403\n", code: 1 },
+		});
+		const workspaceId = nextWorkspace();
+		const cached = await list(workspaceId);
+		expect(await list(workspaceId)).toBe(cached);
+		const error = await rejection(
+			editComment(
+				{ repository, workspaceId, commentId: 42, body: "secret-body" },
+				context
+			)
+		);
+		expect(error.message).toContain("Could not edit the comment: HTTP 403");
+		expect(await list(workspaceId)).not.toBe(cached);
+	});
+
+	it("does not leak the body on timeout and says the edit may have been applied", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "api --hostname": { hold: true } });
+		vi.useFakeTimers();
+		const body = "super-secret-edit";
+		const error = await timeoutRejection(
+			editComment(
+				{ repository, workspaceId: nextWorkspace(), commentId: 42, body },
+				context
+			)
+		);
+		expect(error.message).toContain("may have been applied");
+		expect(error.message).not.toContain(body);
+		expect(JSON.parse(writtenBodies()[0] ?? "").body).toBe(body);
+		const child = vi.mocked(spawnProcess).mock.results[0]?.value;
+		expect(terminateProcess).toHaveBeenCalledWith(child);
+	});
+});
+
+describe("deleting comments", () => {
+	it("deletes a comment on the resolved repository host", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "api --hostname": "" });
+		await expect(
+			deleteComment(
+				{ repository, workspaceId: nextWorkspace(), commentId: 42 },
+				context
+			)
+		).resolves.toEqual({});
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+		expect(sentWriteArgs()).toEqual([
+			"api --hostname ghe.example.com --method DELETE repos/o/r/issues/comments/42",
+		]);
+		expect(writtenBodies()).toEqual([""]);
+	});
+
+	it("clears the list cache after deleting", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "api --hostname": "" });
+		const workspaceId = nextWorkspace();
+		const cached = await list(workspaceId);
+		expect(await list(workspaceId)).toBe(cached);
+		await deleteComment({ repository, workspaceId, commentId: 42 }, context);
+		expect(await list(workspaceId)).not.toBe(cached);
+	});
+
+	it("rejects an invalid comment id before it runs gh", async () => {
+		const workspaceId = nextWorkspace();
+		await expect(
+			deleteComment({ repository, workspaceId, commentId: 0 }, context)
+		).rejects.toThrow("Invalid comment id.");
+		await expect(
+			deleteComment({ repository, workspaceId, commentId: -1 }, context)
+		).rejects.toThrow("Invalid comment id.");
+		await expect(
+			deleteComment(
+				{ repository, workspaceId, commentId: Number.MAX_SAFE_INTEGER + 1 },
+				context
+			)
+		).rejects.toThrow("Invalid comment id.");
+		expect(execCommand).not.toHaveBeenCalled();
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("reports safe gh failure and clears the list cache when deleting fails", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"api --hostname": { stderr: "HTTP 404\n", code: 1 },
+		});
+		const workspaceId = nextWorkspace();
+		const cached = await list(workspaceId);
+		expect(await list(workspaceId)).toBe(cached);
+		const error = await rejection(
+			deleteComment({ repository, workspaceId, commentId: 42 }, context)
+		);
+		expect(error.message).toContain("Could not delete the comment: HTTP 404");
+		expect(await list(workspaceId)).not.toBe(cached);
+	});
+
+	it("says a timeout may have deleted the comment and terminates gh", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "api --hostname": { hold: true } });
+		vi.useFakeTimers();
+		const error = await timeoutRejection(
+			deleteComment(
+				{ repository, workspaceId: nextWorkspace(), commentId: 42 },
+				context
+			)
+		);
+		expect(error.message).toContain("may have been deleted");
+		const child = vi.mocked(spawnProcess).mock.results[0]?.value;
+		expect(terminateProcess).toHaveBeenCalledWith(child);
+	});
+
+	it("does not claim deletion when gh cannot start", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({
+			"api --hostname": { error: new Error("spawn ENOENT") },
+		});
+		await expect(
+			deleteComment(
+				{ repository, workspaceId: nextWorkspace(), commentId: 42 },
+				context
+			)
+		).rejects.toThrow("Could not start gh; the comment was not deleted.");
+	});
+});
+
 describe("run read time", () => {
 	it("stamps the run list before the slow job lookups", async () => {
 		vi.useFakeTimers({ now: 1000 });
@@ -362,7 +1224,7 @@ describe("caching", () => {
 
 	it("reuses a result for 30 seconds, then reads again", async () => {
 		vi.useFakeTimers({ now: 0 });
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		const id = nextWorkspace();
 		const first = await list(id);
 		vi.setSystemTime(29_999);
@@ -374,7 +1236,7 @@ describe("caching", () => {
 	});
 
 	it("skips the cache when forced", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		const id = nextWorkspace();
 		await list(id);
 		await list(id, true);
@@ -382,15 +1244,47 @@ describe("caching", () => {
 	});
 
 	it("shares one read between concurrent requests", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		const id = nextWorkspace();
 		const [a, b] = await Promise.all([list(id), list(id, true)]);
 		expect(a).toBe(b);
 		expect(calls()).toBe(CALLS_PER_LIST);
 	});
 
+	it("does not cache an in-flight list read after a post", async () => {
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let started: () => void = () => undefined;
+		const startedGate = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		vi.mocked(execCommand).mockImplementation(async (_file, args = []) => {
+			if (args.join(" ") === "repo view --json nameWithOwner,url") {
+				return { stdout: JSON.stringify(repo), stderr: "" } as never;
+			}
+			started();
+			await gate;
+			return { stdout: "[]", stderr: "" } as never;
+		});
+		fakeGhWrites({ "issue comment": "https://example.com/c/1" });
+		const id = nextWorkspace();
+		const pendingList = list(id);
+		await startedGate;
+		await addComment(
+			{ repository, workspaceId: id, kind: "issue", number: 1, body: "hi" },
+			context
+		);
+		release();
+		await pendingList;
+		expect(calls()).toBe(CALLS_PER_LIST + 1);
+		await list(id);
+		expect(calls()).toBe(CALLS_PER_LIST * 2 + 1);
+	});
+
 	it("caches each directory separately", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		await list();
 		await list();
 		expect(calls()).toBe(CALLS_PER_LIST * 2);
@@ -398,7 +1292,7 @@ describe("caching", () => {
 
 	it("evicts the oldest directory above 50 entries", async () => {
 		vi.useFakeTimers({ now: 0 });
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		const oldest = nextWorkspace();
 		const first = await list(oldest);
 		const second = nextWorkspace();

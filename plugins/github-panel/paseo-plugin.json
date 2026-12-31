@@ -1,7 +1,7 @@
 {
   "id": "github-panel",
   "name": "GitHub Panel",
-  "description": "Read-only view of pull requests, issues and CI for the repository of each workspace, in a tab or in the Explorer.",
+  "description": "View pull requests, issues and CI, and comment on them, for the repository of each workspace, in a tab or in the Explorer.",
   "requirements": {
     "paseo": ">=0.22.4"
   },

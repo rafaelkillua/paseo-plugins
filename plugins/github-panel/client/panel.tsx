@@ -1,3 +1,4 @@
+import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { openExternalUrl, useRpc, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
@@ -5,12 +6,13 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { Issue, PullRequest } from "../shared/github";
-import { LIST_LIMIT, listRpc } from "../shared/github";
+import type { Issue, PullRequest, RepositoryRef } from "../shared/github";
+import { LIST_LIMIT, listRpc, repositoryKey } from "../shared/github";
 import type { CiReport, CiReports } from "./ci-state";
 import { addCiReport, applyCiReports } from "./ci-state";
 import type { Selection } from "./dialogs";
 import { SelectionModal } from "./dialogs";
+import { githubListKey } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
@@ -366,6 +368,114 @@ function RepoTitle({
 	);
 }
 
+type ListData = RpcOutput<typeof listRpc>;
+type ListedRepository = NonNullable<ListData["repo"]>;
+
+function RepoContent({
+	columns,
+	data,
+	layout,
+	repo,
+	scope,
+	theme,
+}: {
+	columns: boolean;
+	data: ListData;
+	layout: PluginWorkspacePanelProps["layout"];
+	repo: ListedRepository;
+	scope: Scope;
+	theme: PluginTheme;
+}) {
+	const [selection, setSelection] = useState<Selection | null>(null);
+	const [reports, setReports] = useState<CiReports>({});
+	const repository: RepositoryRef = {
+		hostname: repo.hostname,
+		nameWithOwner: repo.nameWithOwner,
+	};
+	const view = applyCiReports(data, reports);
+	const reportCi = (report: CiReport) =>
+		setReports((old) => addCiReport(old, report));
+
+	return (
+		<>
+			<View
+				style={{
+					flexDirection: columns ? "row" : "column",
+					alignItems: columns ? "flex-start" : "stretch",
+					gap: 12,
+				}}
+			>
+				<View style={columns ? { flex: 1 } : null}>
+					<Section
+						count={view.prs.length}
+						emptyText="No open pull requests."
+						error={view.prError}
+						theme={theme}
+						title="Pull requests"
+						total={view.prTotal}
+						url={`${repo.url}/pulls`}
+						warning={
+							view.runError ? `CI status unavailable: ${view.runError}` : null
+						}
+					>
+						<Pages
+							items={view.prs}
+							render={(pr) => (
+								<PrRow
+									key={pr.number}
+									onSelect={(viewKind) =>
+										setSelection({
+											kind: "pr",
+											item: pr,
+											view: viewKind,
+										})
+									}
+									pr={pr}
+									theme={theme}
+								/>
+							)}
+							theme={theme}
+						/>
+					</Section>
+				</View>
+				<View style={columns ? { flex: 1 } : null}>
+					<Section
+						count={view.issues.length}
+						emptyText="No open issues."
+						error={view.issueError}
+						theme={theme}
+						title="Issues"
+						total={view.issueTotal}
+						url={`${repo.url}/issues`}
+					>
+						<Pages
+							items={view.issues}
+							render={(issue) => (
+								<IssueRow
+									issue={issue}
+									key={issue.number}
+									onPress={() => setSelection({ kind: "issue", item: issue })}
+									theme={theme}
+								/>
+							)}
+							theme={theme}
+						/>
+					</Section>
+				</View>
+			</View>
+			<SelectionModal
+				compact={layout.compact}
+				onChange={setSelection}
+				onCiReport={reportCi}
+				repository={repository}
+				scope={scope}
+				selection={selection}
+				theme={theme}
+			/>
+		</>
+	);
+}
+
 function Lists({
 	theme,
 	layout,
@@ -379,7 +489,7 @@ function Lists({
 	const list = useRpc(listRpc);
 	const force = useRef(false);
 	const query = useQuery({
-		queryKey: ["github-list", scope],
+		queryKey: githubListKey(scope),
 		queryFn: () => {
 			const forced = force.current;
 			force.current = false;
@@ -387,15 +497,11 @@ function Lists({
 		},
 		staleTime: 30_000,
 	});
-	const [selection, setSelection] = useState<Selection | null>(null);
 	const [width, setWidth] = useState(0);
 	const columns = width >= TWO_COLUMNS_MIN_WIDTH;
 	const size = fontSize(theme);
-	const [reports, setReports] = useState<CiReports>({});
-	const data = query.data && applyCiReports(query.data, reports);
-
-	const reportCi = (report: CiReport) =>
-		setReports((old) => addCiReport(old, report));
+	const { data } = query;
+	const repo = data?.repo;
 
 	return (
 		<View
@@ -442,82 +548,18 @@ function Lists({
 						{data.repoError}
 					</Note>
 				) : null}
-				{data?.repo ? (
-					<View
-						style={{
-							flexDirection: columns ? "row" : "column",
-							alignItems: columns ? "flex-start" : "stretch",
-							gap: 12,
-						}}
-					>
-						<View style={columns ? { flex: 1 } : null}>
-							<Section
-								count={data.prs.length}
-								emptyText="No open pull requests."
-								error={data.prError}
-								theme={theme}
-								title="Pull requests"
-								total={data.prTotal}
-								url={`${data.repo.url}/pulls`}
-								warning={
-									data.runError
-										? `CI status unavailable: ${data.runError}`
-										: null
-								}
-							>
-								<Pages
-									items={data.prs}
-									render={(pr) => (
-										<PrRow
-											key={pr.number}
-											onSelect={(view) =>
-												setSelection({ kind: "pr", item: pr, view })
-											}
-											pr={pr}
-											theme={theme}
-										/>
-									)}
-									theme={theme}
-								/>
-							</Section>
-						</View>
-						<View style={columns ? { flex: 1 } : null}>
-							<Section
-								count={data.issues.length}
-								emptyText="No open issues."
-								error={data.issueError}
-								theme={theme}
-								title="Issues"
-								total={data.issueTotal}
-								url={`${data.repo.url}/issues`}
-							>
-								<Pages
-									items={data.issues}
-									render={(issue) => (
-										<IssueRow
-											issue={issue}
-											key={issue.number}
-											onPress={() =>
-												setSelection({ kind: "issue", item: issue })
-											}
-											theme={theme}
-										/>
-									)}
-									theme={theme}
-								/>
-							</Section>
-						</View>
-					</View>
+				{data && repo ? (
+					<RepoContent
+						columns={columns}
+						data={data}
+						key={repositoryKey(repo)}
+						layout={layout}
+						repo={repo}
+						scope={scope}
+						theme={theme}
+					/>
 				) : null}
 			</ScrollView>
-			<SelectionModal
-				compact={layout.compact}
-				onChange={setSelection}
-				onCiReport={reportCi}
-				scope={scope}
-				selection={selection}
-				theme={theme}
-			/>
 		</View>
 	);
 }
