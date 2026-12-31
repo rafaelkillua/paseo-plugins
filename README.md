@@ -2,10 +2,10 @@
 
 Plugins for [Paseo](https://paseo.sh).
 
-| Plugin                                           | What it does                                                                                                                                                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [github-panel](plugins/github-panel/OVERVIEW.md) | Pull requests and issues (with filters) and CI status for each workspace's repository, view pull request diffs, post, edit or delete comments on them, and merge pull requests. |
-| [vercel-usage](plugins/vercel-usage/OVERVIEW.md) | Vercel AI Gateway Token Pass limits and credits in Paseo Usage.                                                                                                                 |
+| Plugin                                           | What it does                                                                                                                                                                                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [github-panel](plugins/github-panel/OVERVIEW.md) | Pull requests and issues (with filters) and CI status for each workspace's repository, view pull request diffs, change labels, post, edit or delete comments on them, and merge pull requests. |
+| [vercel-usage](plugins/vercel-usage/OVERVIEW.md) | Vercel AI Gateway Token Pass limits and credits in Paseo Usage.                                                                                                                                |
 
 ## github-panel
 
@@ -27,7 +27,7 @@ It opens as a workspace tab or in the Explorer, titled "Github Issues, PRs and C
 ### Requirements
 
 - Paseo 0.22.4 or newer.
-- The [GitHub CLI](https://cli.github.com) (`gh`), installed and authenticated on the machine that runs the Paseo daemon. Posting, editing or deleting comments requires a token with write permission on issues and pull requests; merging also requires write permission on contents.
+- The [GitHub CLI](https://cli.github.com) (`gh`), installed and authenticated on the machine that runs the Paseo daemon. Changing labels or posting, editing or deleting comments requires a token with write permission on issues and pull requests; merging also requires write permission on contents.
 
 ### Install
 

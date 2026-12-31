@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ListFilter } from "../shared/github";
 import {
 	COMMENT_LIMIT,
+	LABEL_LIMIT,
 	MAX_COMMENT_CHARS,
 	MAX_DIFF_FILES,
 	MAX_DIFF_LINES,
@@ -17,6 +18,7 @@ import {
 	addComment,
 	deleteComment,
 	editComment,
+	editLabels,
 	getCi,
 	getComments,
 	getDetail,
@@ -75,9 +77,12 @@ type WriteReply =
 const writeCalls: { args: string[]; input: string }[] = [];
 
 /** Fakes a `gh` write child process that receives its body on stdin. */
-function fakeGhWrites(replies: Record<string, WriteReply>) {
+function fakeGhWrites(replies: Record<string, WriteReply> | WriteReply[]) {
 	vi.mocked(spawnProcess).mockImplementation((_file, args = []) => {
-		const reply = replyFor(replies, args) ?? {};
+		const reply =
+			(Array.isArray(replies)
+				? replies[writeCalls.length]
+				: replyFor(replies, args)) ?? {};
 		const child = new EventEmitter() as EventEmitter & {
 			stdin: EventEmitter & {
 				end: (input?: string | Buffer, encoding?: BufferEncoding) => void;
@@ -655,6 +660,113 @@ describe("filters", () => {
 			"label list --repo ghe.example.com/o/r --sort name --limit 200 --json name,color",
 		]);
 		expect(result.labels).toHaveLength(8);
+	});
+});
+
+describe("editing labels", () => {
+	const item = () => ({ workspaceId: nextWorkspace(), repository, number: 7 });
+
+	it.each(["issue", "pr"] as const)(
+		"returns all labels in %s detail",
+		async (kind) => {
+			const labels = Array.from({ length: 8 }, (_, i) => ({
+				name: `l${i}`,
+				color: "ff0000",
+			}));
+			fakeGh({ [`${kind} view`]: { labels } });
+			const result = await getDetail(
+				{ workspaceId: nextWorkspace(), kind, number: 7 },
+				context
+			);
+			expect(result.labels).toEqual(labels);
+		}
+	);
+
+	it.each([
+		{ add: [], remove: [] },
+		{
+			add: Array.from({ length: LABEL_LIMIT }, (_, i) => `l${i}`),
+			remove: ["extra"],
+		},
+		{ add: ["bug"], remove: ["BUG"] },
+		{ add: [], remove: ["bug", "bug"] },
+		{ add: [" "], remove: [] },
+		{ add: ["a".repeat(51)], remove: [] },
+		{ add: ["bug"], remove: [""] },
+		{ add: ["bug"], remove: ["\ud800"] },
+		{ add: [], remove: [".."] },
+		{ add: ["bug"], remove: [], number: 0 },
+	])(
+		"rejects invalid or conflicting changes before running gh (case %#)",
+		async (changes) => {
+			await expect(
+				editLabels({ ...item(), ...changes }, context)
+			).rejects.toThrow("Invalid label changes");
+			expect(execCommand).not.toHaveBeenCalled();
+			expect(spawnProcess).not.toHaveBeenCalled();
+		}
+	);
+
+	it("refuses to write when the workspace repository changes", async () => {
+		fakeGh({ "repo view": { ...repo, nameWithOwner: "o/other" } });
+		await expect(
+			editLabels({ ...item(), add: ["new"], remove: [] }, context)
+		).rejects.toThrow("The repository changed");
+		expect(spawnProcess).not.toHaveBeenCalled();
+	});
+
+	it("never posts an empty array when only removing labels", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites(["[]"]);
+		await editLabels({ ...item(), add: [], remove: ["old"] }, context);
+		expect(sentWriteArgs()).toEqual([
+			"api --hostname ghe.example.com --method DELETE repos/o/r/issues/7/labels/old",
+		]);
+	});
+
+	it("adds labels together and removes only the requested names on the verified issues endpoint", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites({ "api --hostname": "[]" });
+		const add = ["--help", "@file", 'needs, "review"', "{owner}"];
+		const remove = ["a/b ?#%é", "--input"];
+		await expect(
+			editLabels({ ...item(), add, remove }, context)
+		).resolves.toEqual({ ok: true });
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+		expect(sentWriteArgs()).toEqual([
+			"api --hostname ghe.example.com --method POST --header Content-Type: application/json repos/o/r/issues/7/labels --input -",
+			"api --hostname ghe.example.com --method DELETE repos/o/r/issues/7/labels/a%2Fb%20%3F%23%25%C3%A9",
+			"api --hostname ghe.example.com --method DELETE repos/o/r/issues/7/labels/--input",
+		]);
+		expect(writtenBodies()).toEqual([JSON.stringify({ labels: add }), "", ""]);
+	});
+
+	it("does not attempt removals if the initial write cannot start", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites([{ error: new Error("spawn ENOENT") }]);
+		const error = await rejection(
+			editLabels({ ...item(), add: ["new"], remove: ["old"] }, context)
+		);
+		expect(writeCalls).toHaveLength(1);
+		expect(error.message).toBe("Could not start gh to edit labels.");
+	});
+
+	it("stops at a failed removal, reports a partial edit and clears the list cache", async () => {
+		fakeGh({ "repo view": repo });
+		fakeGhWrites(["[]", { code: 1, stderr: "private label (HTTP 403)" }]);
+		const target = item();
+		const cached = await list(target.workspaceId);
+		const error = await rejection(
+			editLabels(
+				{ ...target, add: ["new"], remove: ["private label", "later"] },
+				context
+			)
+		);
+		expect(writeCalls).toHaveLength(2);
+		expect(error.message).toContain("HTTP 403");
+		expect(error.message).toContain("Some label changes");
+		expect(error.message).not.toContain("private label");
+		expect(await list(target.workspaceId)).not.toBe(cached);
 	});
 });
 

@@ -1,5 +1,6 @@
 import type { Kind, ListFilter, RepositoryRef } from "../shared/github";
 import { repositoryKey } from "../shared/github";
+import { toggleName } from "./label-state";
 import type { Scope } from "./ui";
 
 /** What the panel shows before any filter is chosen. */
@@ -42,9 +43,7 @@ export function normalizeFilter(filter: ListFilter): ListFilter {
 export function toggleLabel(filter: ListFilter, name: string): ListFilter {
 	return {
 		...filter,
-		labels: filter.labels.includes(name)
-			? filter.labels.filter((label) => label !== name)
-			: [...filter.labels, name],
+		labels: toggleName(filter.labels, name),
 	};
 }
 
