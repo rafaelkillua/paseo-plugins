@@ -497,6 +497,7 @@ describe("filters", () => {
 		searchItems(
 			{
 				workspaceId,
+				repository,
 				kind,
 				filter: {
 					state: "open",
@@ -510,18 +511,23 @@ describe("filters", () => {
 			context
 		);
 	const sentSearch = () => {
-		const args = vi.mocked(execCommand).mock.calls[0]?.[1] ?? [];
+		const args =
+			vi
+				.mocked(execCommand)
+				.mock.calls.find(([, sent]) => sent?.includes("--search"))?.[1] ?? [];
 		const flag = args.indexOf("--search");
 		return flag === -1 ? null : args[flag + 1];
 	};
 
 	it("filters pull requests by state and keeps their CI state", async () => {
 		fakeGh({
+			"repo view": repo,
 			"pr list": [{ ...rawPr, state: "MERGED" }],
 			"run list": [run()],
 		});
 		const result = await search("pr", { state: "merged" });
 		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
 			"pr list --state merged --limit 200 --json number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
 			`run list --limit 200 --json ${RUN_FIELDS}`,
 		]);
@@ -532,16 +538,20 @@ describe("filters", () => {
 	});
 
 	it("filters issues without reading workflow runs", async () => {
-		fakeGh({ "issue list": [{ number: 3, title: "Bug", state: "CLOSED" }] });
+		fakeGh({
+			"repo view": repo,
+			"issue list": [{ number: 3, title: "Bug", state: "CLOSED" }],
+		});
 		const result = await search("issue", { state: "closed" });
 		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
 			"issue list --state closed --limit 200 --json number,state,title,url,author,labels,updatedAt",
 		]);
 		expect(result.issues).toMatchObject([{ number: 3, state: "closed" }]);
 	});
 
 	it("combines every filter in one search, newest first", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		await search("issue", {
 			text: "login  crash",
 			labels: ["bug", 'needs "info"'],
@@ -554,17 +564,38 @@ describe("filters", () => {
 	});
 
 	it("leaves merged pull requests out of the closed ones", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		await search("pr", { state: "closed" });
 		expect(sentSearch()).toBe("is:unmerged sort:created-desc");
 	});
 
 	it("never lets the text leave the workspace repository", async () => {
-		fakeGh({});
+		fakeGh({ "repo view": repo });
 		await search("issue", { text: 'x" OR repo:other/secret \\ -y' });
 		expect(sentSearch()).toBe(
-			'"x" "OR" "repo:other/secret" "-y" sort:created-desc'
+			'"x" "OR" "repo" "other/secret" "-y" sort:created-desc'
 		);
+	});
+
+	// `gh` reads these even inside quotes: it drops `--state` or refuses to run.
+	it("breaks up words that gh would take for a state or type", async () => {
+		fakeGh({ "repo view": repo });
+		await search("issue", { text: "is:closed type:pr" });
+		expect(sentSearch()).toBe('"is" "closed" "type" "pr" sort:created-desc');
+	});
+
+	it("refuses to read after the workspace repository changes", async () => {
+		fakeGh({ "repo view": { ...repo, nameWithOwner: "o/other" } });
+		await expect(search("issue", { text: "x" })).rejects.toThrow(
+			"The repository changed"
+		);
+		await expect(
+			getLabels({ workspaceId: nextWorkspace(), repository }, context)
+		).rejects.toThrow("The repository changed");
+		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
+			"repo view --json nameWithOwner,url",
+		]);
 	});
 
 	it("rejects a username that is not one, before it runs gh", async () => {
@@ -578,9 +609,17 @@ describe("filters", () => {
 	});
 
 	it("reports a failed search, but only warns about failed runs", async () => {
-		fakeGh({ "pr list": new Error("rate limited"), "run list": [] });
+		fakeGh({
+			"repo view": repo,
+			"pr list": new Error("rate limited"),
+			"run list": [],
+		});
 		await expect(search("pr", { text: "x" })).rejects.toThrow("rate limited");
-		fakeGh({ "pr list": [rawPr], "run list": new Error("no actions") });
+		fakeGh({
+			"repo view": repo,
+			"pr list": [rawPr],
+			"run list": new Error("no actions"),
+		});
 		expect(await search("pr", { text: "x" })).toMatchObject({
 			prs: [{ number: 7, hasRuns: false }],
 			runError: "no actions",
@@ -590,13 +629,18 @@ describe("filters", () => {
 
 	it("reads all the repository labels", async () => {
 		fakeGh({
+			"repo view": repo,
 			"label list": Array.from({ length: 8 }, (_, i) => ({
 				name: `l${i}`,
 				color: "ff0000",
 			})),
 		});
-		const result = await getLabels({ workspaceId: nextWorkspace() }, context);
+		const result = await getLabels(
+			{ workspaceId: nextWorkspace(), repository },
+			context
+		);
 		expect(sentArgs()).toEqual([
+			"repo view --json nameWithOwner,url",
 			"label list --sort name --limit 200 --json name,color",
 		]);
 		expect(result.labels).toHaveLength(8);

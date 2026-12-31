@@ -4,7 +4,7 @@ A view of the GitHub repository behind each workspace: open pull requests, open 
 
 ## What it does
 
-- Lists open pull requests and issues, 10 per page, with author, labels and last update.
+- Lists open pull requests and issues, 10 per page, with a colored state badge, author, labels and last update.
 - Filters each list on its own by state (open, closed, merged for pull requests, or all), text, labels, author and assignee. The filters search the whole repository.
 - Shows the CI state of each pull request, then the workflow runs and jobs with duration and current step.
 - Shows the description of a pull request or issue, with a link to open it on GitHub.
@@ -30,7 +30,7 @@ The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authen
 ## Limits
 
 - The pull request and issue lists stop at 200 items each, newest first. The section count of the default list then shows the real total and how many are loaded; a filtered list shows `200+`.
-- The text filter matches whole words, all of which must be present. GitHub search qualifiers such as `is:draft` are treated as plain text. Several labels must all be present, up to 10. The filter offers the first 200 labels by name.
+- The text filter matches whole words, all of which must be present. GitHub search qualifiers such as `is:draft` are treated as plain text. `gh` refuses a filter on a label named `type:pr` or `type:issue`. Several labels must all be present, up to 10. The filter offers the first 200 labels by name.
 - GitHub limits how many searches a user can run per minute. Past the limit, the list shows the error from `gh`.
 - Long descriptions and comments are truncated at 40,000 characters for display. A comment the viewer can edit is sent in full to the editor, so saving it does not overwrite the rest with truncated text.
 - The detail dialog reads the latest 100 conversation comments in one GraphQL request. Pull request reviews and inline diff comments are not shown.

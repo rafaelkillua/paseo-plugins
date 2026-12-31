@@ -564,11 +564,12 @@ function userQualifier(name: "author" | "assignee", login: string): string {
 
 /**
  * Every word is quoted: a bare `OR` or `repo:` typed by the user would let the
- * search leave the repository of the workspace.
+ * search leave the repository of the workspace. Colons go too, because `gh`
+ * reads `is:closed` or `type:pr` even inside quotes.
  */
 function searchQuery(kind: Kind, filter: ListFilter): string {
 	const words = filter.text
-		.replace(/["\\]/gu, " ")
+		.replace(/["\\:]/gu, " ")
 		.split(WHITESPACE)
 		.filter(Boolean)
 		.map((word) => `"${word}"`);
@@ -587,11 +588,12 @@ function searchQuery(kind: Kind, filter: ListFilter): string {
 }
 
 export async function searchItems(
-	{ workspaceId, kind, filter }: RpcInput<typeof searchRpc>,
+	{ workspaceId, repository, kind, filter }: RpcInput<typeof searchRpc>,
 	context: PluginHandlerContext
 ): Promise<RpcOutput<typeof searchRpc>> {
 	const search = searchQuery(kind, filter);
 	const cwd = await directoryOf(context, workspaceId);
+	await resolveVerifiedRepo(cwd, repository);
 	const items = gh<Raw[]>(cwd, [
 		kind,
 		"list",
@@ -625,10 +627,11 @@ export async function searchItems(
 }
 
 export async function getLabels(
-	{ workspaceId }: RpcInput<typeof labelsRpc>,
+	{ workspaceId, repository }: RpcInput<typeof labelsRpc>,
 	context: PluginHandlerContext
 ): Promise<RpcOutput<typeof labelsRpc>> {
 	const cwd = await directoryOf(context, workspaceId);
+	await resolveVerifiedRepo(cwd, repository);
 	const raw = await gh(cwd, [
 		"label",
 		"list",

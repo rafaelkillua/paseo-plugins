@@ -162,6 +162,7 @@ export const searchRpc = defineRpc({
 	name: "github.search",
 	input: z.object({
 		workspaceId: z.string().min(1),
+		repository: repositoryRef,
 		kind,
 		filter: listFilter,
 	}),
@@ -178,7 +179,10 @@ export const searchRpc = defineRpc({
 
 export const labelsRpc = defineRpc({
 	name: "github.labels",
-	input: z.object({ workspaceId: z.string().min(1) }),
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+	}),
 	output: z.object({ labels: z.array(label) }),
 });
 

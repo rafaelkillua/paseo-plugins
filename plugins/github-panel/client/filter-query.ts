@@ -41,7 +41,12 @@ export function useListFilter(
 	const query = useQuery({
 		queryKey: githubSearchKey({ scope, repository, kind, filter: applied }),
 		queryFn: () =>
-			search({ workspaceId: scope.workspaceId, kind, filter: applied }),
+			search({
+				workspaceId: scope.workspaceId,
+				repository,
+				kind,
+				filter: applied,
+			}),
 		enabled: active,
 		staleTime: 30_000,
 		// A retry would spend the search rate limit and delay the message.
@@ -67,7 +72,7 @@ export function useLabelsQuery(repository: RepositoryRef, scope: Scope) {
 	const readLabels = useRpc(labelsRpc);
 	return useQuery({
 		queryKey: githubLabelsKey(scope, repository),
-		queryFn: () => readLabels({ workspaceId: scope.workspaceId }),
+		queryFn: () => readLabels({ workspaceId: scope.workspaceId, repository }),
 		staleTime: 300_000,
 	});
 }
