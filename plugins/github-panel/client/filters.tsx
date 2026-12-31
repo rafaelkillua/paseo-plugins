@@ -97,8 +97,6 @@ function Field({
 			onChangeText={onChange}
 			placeholder={placeholder}
 			placeholderTextColor={theme.colors.foregroundMuted}
-			// Android draws its own underline across the bordered box.
-			underlineColorAndroid="transparent"
 			style={{
 				flex: 1,
 				minWidth: 0,
@@ -110,6 +108,8 @@ function Field({
 				color: theme.colors.foreground,
 				fontSize: fontSize(theme).sm,
 			}}
+			// Android draws its own underline across the bordered box.
+			underlineColorAndroid="transparent"
 			value={value}
 		/>
 	);

@@ -131,8 +131,6 @@ function CommentForm({
 				onChangeText={onChangeText}
 				placeholder={placeholder}
 				placeholderTextColor={theme.colors.foregroundMuted}
-				// Android draws its own underline across the bordered box.
-				underlineColorAndroid="transparent"
 				style={{
 					minHeight: 80,
 					borderWidth: 1,
@@ -143,6 +141,8 @@ function CommentForm({
 					fontSize: size.base,
 					textAlignVertical: "top",
 				}}
+				// Android draws its own underline across the bordered box.
+				underlineColorAndroid="transparent"
 				value={value}
 			/>
 			<View
