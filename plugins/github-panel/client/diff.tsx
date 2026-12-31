@@ -2,7 +2,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Platform, Pressable, Text, View } from "react-native";
-import type { DiffFile, PullRequest, RepositoryRef } from "../shared/github";
+import type { DiffFile, RepositoryRef } from "../shared/github";
 import { diffRpc, MAX_DIFF_LINES } from "../shared/github";
 import type { DiffLine } from "./diff-parse";
 import {
@@ -11,6 +11,7 @@ import {
 	prFilesUrl,
 	tintColor,
 } from "./diff-parse";
+import type { DiffSelection } from "./diff-state";
 import { diffQueryOptions } from "./diff-state";
 import type { PluginTheme, Scope } from "./ui";
 import { Button, fontSize, hoverStyle, Note } from "./ui";
@@ -353,24 +354,23 @@ function DiffFileCard({
 export function DiffDialog({
 	theme,
 	scope,
-	pr,
+	selection,
 	repository,
-	expandedFiles,
 	onToggleFile,
 	onBack,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
-	pr: PullRequest;
+	selection: DiffSelection;
 	repository: RepositoryRef;
-	expandedFiles: ReadonlySet<string>;
 	onToggleFile: (filename: string) => void;
 	onBack: () => void;
 }) {
 	const fetchDiff = useRpc(diffRpc);
 	const query = useQuery(
-		diffQueryOptions({ scope, repository, pr, fetchDiff })
+		diffQueryOptions({ scope, repository, selection, fetchDiff })
 	);
+	const { item: pr, expandedFiles } = selection;
 
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };

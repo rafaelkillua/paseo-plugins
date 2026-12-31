@@ -1049,8 +1049,10 @@ function truncatePatch(rawPatch: unknown): {
 	};
 }
 
-function assertPrHeadMatches(actual: string, expected: string) {
-	if (actual.toLowerCase() !== expected.toLowerCase()) {
+function assertPrRevisionMatches(actual: unknown, expected: unknown) {
+	if (
+		String(actual ?? "").toLowerCase() !== String(expected ?? "").toLowerCase()
+	) {
 		throw new Error(PR_REVISION_CHANGED);
 	}
 }
@@ -1075,9 +1077,9 @@ export async function getDiff(
 		"--repo",
 		repoSlug,
 		"--json",
-		"additions,deletions,changedFiles,url,headRefOid",
+		"additions,deletions,changedFiles,url,baseRefOid,headRefOid",
 	]);
-	assertPrHeadMatches(String(pr.headRefOid ?? ""), headSha);
+	assertPrRevisionMatches(pr.headRefOid, headSha);
 	const rawFiles = await gh<Raw[]>(
 		cwd,
 		[
@@ -1095,9 +1097,11 @@ export async function getDiff(
 		"--repo",
 		repoSlug,
 		"--json",
-		"headRefOid",
+		"baseRefOid,headRefOid",
 	]);
-	assertPrHeadMatches(String(latest.headRefOid ?? ""), headSha);
+	assertPrRevisionMatches(latest.headRefOid, headSha);
+	// Retargeting keeps the head commit but changes the files and totals.
+	assertPrRevisionMatches(latest.baseRefOid, pr.baseRefOid);
 	const allFiles = Array.isArray(rawFiles) ? rawFiles : [];
 	const totalFiles =
 		typeof pr.changedFiles === "number"

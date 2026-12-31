@@ -1881,6 +1881,36 @@ describe("pull request diff", () => {
 		expect(prViewCalls).toBe(2);
 	});
 
+	it("rejects when the pull request base changes while the head stays the same", async () => {
+		let prViewCalls = 0;
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const call = `${args[0]} ${args[1]}`;
+			let payload: unknown = [];
+			if (call === "repo view") {
+				payload = repo;
+			} else if (call === "pr view") {
+				prViewCalls += 1;
+				const fields = args.at(-1)?.split(",") ?? [];
+				const comparison: Record<string, string> = {
+					baseRefOid: prViewCalls === 1 ? "c".repeat(40) : "d".repeat(40),
+					headRefOid: sha,
+				};
+				payload = Object.fromEntries(
+					Object.entries(comparison).filter(([field]) => fields.includes(field))
+				);
+			}
+			return Promise.resolve({
+				stdout: JSON.stringify(payload),
+				stderr: "",
+			} as never);
+		});
+
+		await expect(getDiff(diffInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(prViewCalls).toBe(2);
+	});
+
 	it("rejects an unknown workspace, invalid pull request number and invalid head commit", async () => {
 		await expect(getDiff(diffInput("/etc"), context)).rejects.toThrow(
 			"Unknown workspace: /etc"

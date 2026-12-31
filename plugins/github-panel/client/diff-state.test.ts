@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { PullRequest, RepositoryRef } from "../shared/github";
 import type { PrSelection, Selection } from "./diff-state";
@@ -37,7 +38,7 @@ const openDiff = (selection: PrSelection) => {
 };
 
 describe("diff view state", () => {
-	it("shows the diff dialog, which fetches it, only after View diff", () => {
+	it("shows the diff dialog only after View diff", () => {
 		const issue: Selection = {
 			kind: "issue",
 			item: {
@@ -77,10 +78,33 @@ describe("diff view state", () => {
 		expect([...reopened.expandedFiles]).toEqual([]);
 	});
 
+	it("fetches the diff only once View diff is selected", () => {
+		const fetchDiff = vi.fn().mockResolvedValue({});
+		const optionsOf = (selection: PrSelection) =>
+			diffQueryOptions({ scope, repository, selection, fetchDiff });
+		const client = new QueryClient();
+		const observer = new QueryObserver(client, optionsOf(detail));
+		const unsubscribe = observer.subscribe(() => undefined);
+
+		observer.setOptions(optionsOf(showView(detail, "ci")));
+		expect(fetchDiff).not.toHaveBeenCalled();
+
+		observer.setOptions(optionsOf(showView(detail, "diff")));
+		expect(fetchDiff).toHaveBeenCalledTimes(1);
+
+		unsubscribe();
+		client.clear();
+	});
+
 	it("requests the repository and head commit of its cache key", async () => {
 		const fetchDiff = vi.fn().mockResolvedValue({});
 
-		const options = diffQueryOptions({ scope, repository, pr, fetchDiff });
+		const options = diffQueryOptions({
+			scope,
+			repository,
+			selection: openDiff(detail),
+			fetchDiff,
+		});
 		await options.queryFn();
 
 		expect(options.queryKey).toEqual(

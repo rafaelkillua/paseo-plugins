@@ -27,7 +27,7 @@ export function showView(
 		: { kind: "pr", item, view };
 }
 
-/** The diff is fetched only by the dialog of this view. */
+/** The diff is shown, and fetched, only in this view. */
 export function isDiffView(selection: Selection): selection is DiffSelection {
 	return selection.kind === "pr" && selection.view === "diff";
 }
@@ -46,15 +46,15 @@ export function toggleFile(
 export function diffQueryOptions<T>({
 	scope,
 	repository,
-	pr,
+	selection,
 	fetchDiff,
 }: {
 	scope: Scope;
 	repository: RepositoryRef;
-	pr: PullRequest;
+	selection: PrSelection;
 	fetchDiff: (input: RpcInput<typeof diffRpc>) => Promise<T>;
 }) {
-	const { number, headSha } = pr;
+	const { number, headSha } = selection.item;
 	return {
 		queryKey: githubDiffKey({ scope, repository, number, headSha }),
 		queryFn: () =>
@@ -64,6 +64,7 @@ export function diffQueryOptions<T>({
 				number,
 				headSha,
 			}),
+		enabled: isDiffView(selection),
 		staleTime: 0,
 	};
 }

@@ -431,13 +431,12 @@ function DialogBody({
 	if (isDiffView(selection)) {
 		return (
 			<DiffDialog
-				expandedFiles={selection.expandedFiles}
 				key={`${selection.item.number}:${selection.item.headSha}`}
 				onBack={() => onChange(showView(selection, "detail"))}
 				onToggleFile={(filename) => onChange(toggleFile(selection, filename))}
-				pr={selection.item}
 				repository={repository}
 				scope={scope}
+				selection={selection}
 				theme={theme}
 			/>
 		);
