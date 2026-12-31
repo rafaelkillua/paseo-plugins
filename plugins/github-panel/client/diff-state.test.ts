@@ -23,6 +23,7 @@ const pr: PullRequest = {
 	branch: "feature",
 	headSha: "a".repeat(40),
 	isDraft: false,
+	state: "open",
 	updatedAt: "2026-01-02T00:00:00Z",
 	ciState: "passed",
 	hasRuns: true,
@@ -47,6 +48,7 @@ describe("diff view state", () => {
 				url: "https://ghe.example.com/o/r/issues/3",
 				author: "octocat",
 				labels: [],
+				state: "open",
 				updatedAt: "2026-01-02T00:00:00Z",
 			},
 		};

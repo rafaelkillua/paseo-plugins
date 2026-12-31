@@ -6,6 +6,7 @@ import {
 	githubDetailKey,
 	githubDiffKey,
 	githubListKey,
+	githubSearchKey,
 	invalidateCommentQueries,
 } from "./query-keys";
 
@@ -18,6 +19,17 @@ const repository = { hostname: "ghe.example.com", nameWithOwner: "o/r" };
 const target = { scope, repository, kind: "pr" as const, number: 7 };
 
 describe("query keys", () => {
+	it("refreshes filtered lists together with the list", () => {
+		const listKey = githubListKey(scope);
+		const searchKey = githubSearchKey({
+			scope,
+			repository,
+			kind: "pr",
+			filter: { state: "all", text: "", labels: [], author: "", assignee: "" },
+		});
+		expect(searchKey.slice(0, listKey.length)).toEqual(listKey);
+	});
+
 	it("keeps the same item on different repositories in separate caches", () => {
 		const sameNameOnGitHub = {
 			...target,

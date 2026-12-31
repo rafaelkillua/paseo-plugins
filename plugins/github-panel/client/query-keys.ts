@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { Kind, ListFilter, RepositoryRef } from "../shared/github";
 import { repositoryKey } from "../shared/github";
 import type { CommentTargetIdentity } from "./comment-state";
 import type { Scope } from "./ui";
@@ -8,6 +9,23 @@ export interface CommentTarget extends CommentTargetIdentity {
 }
 
 export const githubListKey = (scope: Scope) => ["github-list", scope] as const;
+
+/** Extends the list key, so whatever refreshes the list refreshes the searches. */
+export const githubSearchKey = ({
+	scope,
+	repository,
+	kind,
+	filter,
+}: {
+	scope: Scope;
+	repository: RepositoryRef;
+	kind: Kind;
+	filter: ListFilter;
+}) =>
+	[...githubListKey(scope), repositoryKey(repository), kind, filter] as const;
+
+export const githubLabelsKey = (scope: Scope, repository: RepositoryRef) =>
+	["github-labels", scope, repositoryKey(repository)] as const;
 
 export const githubCommentsKey = ({
 	scope,
