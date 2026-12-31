@@ -7,6 +7,7 @@ import {
 	getComments,
 	getDetail,
 	listGitHub,
+	mergePullRequest,
 } from "./server/github";
 import {
 	addCommentRpc,
@@ -16,6 +17,7 @@ import {
 	detailRpc,
 	editCommentRpc,
 	listRpc,
+	mergeRpc,
 } from "./shared/github";
 
 export default function contribute(server: PluginServerContext) {
@@ -26,6 +28,7 @@ export default function contribute(server: PluginServerContext) {
 	server.handle(addCommentRpc, addComment);
 	server.handle(editCommentRpc, editComment);
 	server.handle(deleteCommentRpc, deleteComment);
+	server.handle(mergeRpc, mergePullRequest);
 	return () => {
 		// Nothing to dispose.
 	};

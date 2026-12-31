@@ -4,6 +4,20 @@ import { z } from "zod";
 const ciState = z.enum(["passed", "running", "failed", "skipped", "none"]);
 const kind = z.enum(["pr", "issue"]);
 const label = z.object({ name: z.string(), color: z.string() });
+/** A full git object id (SHA-1 or SHA-256). */
+export const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu;
+const mergeMethod = z.enum(["merge", "squash", "rebase"]);
+const mergeInfo = z.object({
+	state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+	isDraft: z.boolean(),
+	/** `true` when GitHub reports merge conflicts; unknown counts as none. */
+	hasConflicts: z.boolean(),
+	/** Head commit that a merge is allowed to include. */
+	headSha: z.string(),
+	viewerCanMerge: z.boolean(),
+	/** Methods the repository allows, the viewer's default first. */
+	methods: z.array(mergeMethod),
+});
 
 /** Identifies a GitHub repository across hosts and owners. */
 export const repositoryRef = z.object({
@@ -130,6 +144,8 @@ export const detailRpc = defineRpc({
 				additions: z.number(),
 				deletions: z.number(),
 				changedFiles: z.number(),
+				/** `null` when the merge settings could not be read. */
+				merge: mergeInfo.nullable(),
 			})
 			.nullable(),
 	}),
@@ -187,6 +203,22 @@ export const deleteCommentRpc = defineRpc({
 	output: z.object({}),
 });
 
+export const mergeRpc = defineRpc({
+	name: "github.merge",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+		number: z.number().int().positive(),
+		headSha: z.string().regex(COMMIT_SHA_PATTERN),
+		/** Base branch shown in the confirmation; the merge is refused if it moved. */
+		baseRefName: z.string().min(1),
+		method: mergeMethod,
+	}),
+	output: z.object({}),
+});
+
+export type MergeMethod = z.infer<typeof mergeMethod>;
+export type MergeInfo = z.infer<typeof mergeInfo>;
 export type Kind = z.infer<typeof kind>;
 export type Comment = z.infer<typeof comment>;
 export type RepositoryRef = z.infer<typeof repositoryRef>;

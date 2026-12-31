@@ -10,7 +10,7 @@ Extends [ADR 0002](0002-comments-through-host-gh.md) and [ADR 0003](0003-edit-co
 
 ## Consequences
 
-- Write actions are now posting, editing and deleting conversation comments that GitHub allows the viewer to manage. Reviews, inline diff comments, editing issue or pull request descriptions, merge, close and rerun remain out of scope.
+- Write actions are now posting, editing and deleting conversation comments that GitHub allows the viewer to manage. Reviews, inline diff comments, editing issue or pull request descriptions, close and rerun remain out of scope. Merging is covered by [ADR 0005](0005-merge-pull-requests-through-host-gh.md).
 - The comments GraphQL query asks for `fullDatabaseId` (with `databaseId`/`id` fallbacks), `viewerCanUpdate` and `viewerCanDelete`; the UI shows Delete only when `viewerCanDelete` is true and asks for confirmation first. GitHub still enforces permission on the request.
 - The repository and host are resolved with `gh repo view --json nameWithOwner,url`; `gh api --hostname <host>` targets the same host as the read query.
 - Delete sends no body. A timeout says the delete may have been applied and the client refreshes the thread either way; errors never include the comment body.

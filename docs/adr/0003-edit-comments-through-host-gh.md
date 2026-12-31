@@ -10,7 +10,7 @@ Extends [ADR 0002](0002-comments-through-host-gh.md): the github-panel plugin al
 
 ## Consequences
 
-- Write actions are now posting comments and editing the conversation comments GitHub allows the viewer to update; deleting them is covered by [ADR 0004](0004-delete-comments-through-host-gh.md). Reviews, inline diff comments, editing issue or pull request descriptions, merge, close and rerun remain out of scope.
+- Write actions are now posting comments and editing the conversation comments GitHub allows the viewer to update; deleting them is covered by [ADR 0004](0004-delete-comments-through-host-gh.md). Reviews, inline diff comments, editing issue or pull request descriptions, close and rerun remain out of scope. Merging is covered by [ADR 0005](0005-merge-pull-requests-through-host-gh.md).
 - The comments GraphQL query asks for `fullDatabaseId` (with `databaseId`/`id` fallbacks) and `viewerCanUpdate`; the UI shows Edit only when `viewerCanUpdate` is true, and GitHub still enforces permission on the request. The edit draft, error and pending state survive closing the dialog or switching items.
 - The repository and host are resolved with `gh repo view --json nameWithOwner,url`; `gh api --hostname <host>` targets the same host as the read query.
 - The edit body is sent as JSON on stdin, so long comments do not hit OS command-line limits. Errors never include the body, and a timeout says the edit may have been applied.
