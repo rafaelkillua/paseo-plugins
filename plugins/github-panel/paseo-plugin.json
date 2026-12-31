@@ -1,6 +1,7 @@
 {
   "id": "github-panel",
   "name": "GitHub Panel",
+  "icon": "assets/icon.png",
   "description": "View pull requests, diffs, issues and CI, comment on them and merge pull requests, for the repository of each workspace, in a tab or in the Explorer.",
   "requirements": {
     "paseo": ">=0.22.4"
