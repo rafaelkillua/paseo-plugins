@@ -15,12 +15,12 @@ import type { Scope } from "./ui";
 /** GitHub limits searches per minute, so wait for a pause in typing. */
 const FILTER_DELAY_MS = 400;
 
-function useDebounced<T>(value: T): T {
+function useDebounced<T>(value: T, delayMs: number): T {
 	const [settled, setSettled] = useState(value);
 	useEffect(() => {
-		const timer = setTimeout(() => setSettled(value), FILTER_DELAY_MS);
+		const timer = setTimeout(() => setSettled(value), delayMs);
 		return () => clearTimeout(timer);
-	}, [value]);
+	}, [value, delayMs]);
 	return settled;
 }
 
@@ -33,11 +33,13 @@ export function useListFilter(
 	const search = useRpc(searchRpc);
 	const owner = { kind, repository, scope };
 	const [filter, setFilter] = useState(() => recallFilter(owner));
-	const applied = normalizeFilter(useDebounced(filter));
-	// Going back to the default needs no search, so it does not wait.
-	const active = !(
-		isDefaultFilter(normalizeFilter(filter)) || isDefaultFilter(applied)
+	// Going back to the default settles at once, so that typing again right after
+	// does not bring back the search that was just cleared.
+	const cleared = isDefaultFilter(normalizeFilter(filter));
+	const applied = normalizeFilter(
+		useDebounced(filter, cleared ? 0 : FILTER_DELAY_MS)
 	);
+	const active = !(cleared || isDefaultFilter(applied));
 	const query = useQuery({
 		queryKey: githubSearchKey({ scope, repository, kind, filter: applied }),
 		queryFn: () =>

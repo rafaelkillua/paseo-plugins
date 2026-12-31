@@ -25,7 +25,20 @@ export const githubSearchKey = ({
 	[...githubListKey(scope), repositoryKey(repository), kind, filter] as const;
 
 export const githubLabelsKey = (scope: Scope, repository: RepositoryRef) =>
-	["github-labels", scope, repositoryKey(repository)] as const;
+	[...githubListKey(scope), "labels", repositoryKey(repository)] as const;
+
+/**
+ * Refetches the list, its searches and labels. Cancels first: a first read
+ * still in flight would otherwise be reused and keep the old response.
+ */
+export async function invalidateListQueries(
+	queryClient: QueryClient,
+	scope: Scope
+) {
+	const queryKey = githubListKey(scope);
+	await queryClient.cancelQueries({ queryKey });
+	await queryClient.invalidateQueries({ queryKey });
+}
 
 export const githubCommentsKey = ({
 	scope,
@@ -70,6 +83,6 @@ export async function invalidateCommentQueries(
 	await queryClient.cancelQueries({ queryKey: commentsKey });
 	return Promise.all([
 		queryClient.invalidateQueries({ queryKey: commentsKey }),
-		queryClient.invalidateQueries({ queryKey: githubListKey(target.scope) }),
+		invalidateListQueries(queryClient, target.scope),
 	]);
 }

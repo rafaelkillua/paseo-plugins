@@ -10,7 +10,7 @@ import { useDetailQuery } from "./detail-query";
 import type { MergeSnapshot } from "./merge-state";
 import { snapshotOutdated, unavailableReason } from "./merge-state";
 import type { CommentTarget } from "./query-keys";
-import { githubDetailKey, githubListKey } from "./query-keys";
+import { githubDetailKey, invalidateListQueries } from "./query-keys";
 import type { PluginTheme } from "./ui";
 import { Button, fontSize, Note } from "./ui";
 
@@ -67,9 +67,7 @@ export function useMergeAction() {
 			void queryClient.invalidateQueries({
 				queryKey: githubDetailKey(target),
 			});
-			void queryClient.invalidateQueries({
-				queryKey: githubListKey(target.scope),
-			});
+			void invalidateListQueries(queryClient, target.scope);
 		},
 	});
 	return {

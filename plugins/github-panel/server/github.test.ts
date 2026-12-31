@@ -528,8 +528,8 @@ describe("filters", () => {
 		const result = await search("pr", { state: "merged" });
 		expect(sentArgs()).toEqual([
 			"repo view --json nameWithOwner,url",
-			"pr list --state merged --limit 200 --json number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
-			`run list --limit 200 --json ${RUN_FIELDS}`,
+			"pr list --repo ghe.example.com/o/r --state merged --limit 200 --json number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft",
+			`run list --repo ghe.example.com/o/r --limit 200 --json ${RUN_FIELDS}`,
 		]);
 		expect(result.prs).toMatchObject([
 			{ number: 7, state: "merged", ciState: "passed", hasRuns: true },
@@ -545,7 +545,7 @@ describe("filters", () => {
 		const result = await search("issue", { state: "closed" });
 		expect(sentArgs()).toEqual([
 			"repo view --json nameWithOwner,url",
-			"issue list --state closed --limit 200 --json number,state,title,url,author,labels,updatedAt",
+			"issue list --repo ghe.example.com/o/r --state closed --limit 200 --json number,state,title,url,author,labels,updatedAt",
 		]);
 		expect(result.issues).toMatchObject([{ number: 3, state: "closed" }]);
 	});
@@ -561,6 +561,17 @@ describe("filters", () => {
 		expect(sentSearch()).toBe(
 			'"login" "crash" label:"bug" label:"needs \\"info\\"" author:app/dependabot assignee:@me sort:created-desc'
 		);
+	});
+
+	// `gh` refuses a search that holds `is:pr` or `type:pr`, even as a label name.
+	it("passes labels with a colon as flags, which gh does not inspect", async () => {
+		fakeGh({ "repo view": repo });
+		await search("issue", { labels: ["type:pr-review", "area: a,b"] });
+		expect(sentArgs()[1]).toContain("--label type:pr-review --search");
+		expect(sentSearch()).toBe('label:"area: a,b" sort:created-desc');
+		vi.mocked(execCommand).mockClear();
+		await search("issue", { labels: ["is:pr"] });
+		expect(sentSearch()).toBe("sort:created-desc");
 	});
 
 	it("leaves merged pull requests out of the closed ones", async () => {
@@ -641,7 +652,7 @@ describe("filters", () => {
 		);
 		expect(sentArgs()).toEqual([
 			"repo view --json nameWithOwner,url",
-			"label list --sort name --limit 200 --json name,color",
+			"label list --repo ghe.example.com/o/r --sort name --limit 200 --json name,color",
 		]);
 		expect(result.labels).toHaveLength(8);
 	});

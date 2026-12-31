@@ -1,13 +1,15 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import {
 	githubCiKey,
 	githubCommentsKey,
 	githubDetailKey,
 	githubDiffKey,
+	githubLabelsKey,
 	githubListKey,
 	githubSearchKey,
 	invalidateCommentQueries,
+	invalidateListQueries,
 } from "./query-keys";
 
 const scope = {
@@ -19,6 +21,39 @@ const repository = { hostname: "ghe.example.com", nameWithOwner: "o/r" };
 const target = { scope, repository, kind: "pr" as const, number: 7 };
 
 describe("query keys", () => {
+	it("discards a search that was still running when the list changed", async () => {
+		const queryClient = new QueryClient();
+		const queryKey = githubSearchKey({
+			scope,
+			repository,
+			kind: "pr",
+			filter: { state: "all", text: "", labels: [], author: "", assignee: "" },
+		});
+		let answer: (value: string) => void = () => undefined;
+		const first = queryClient
+			.fetchQuery({
+				queryKey,
+				queryFn: () =>
+					new Promise<string>((resolve) => {
+						answer = resolve;
+					}),
+			})
+			.catch(() => undefined);
+
+		await invalidateListQueries(queryClient, scope);
+		answer("before the merge");
+		await first;
+
+		expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+	});
+
+	it("refreshes the labels together with the list", () => {
+		const listKey = githubListKey(scope);
+		expect(githubLabelsKey(scope, repository).slice(0, listKey.length)).toEqual(
+			listKey
+		);
+	});
+
 	it("refreshes filtered lists together with the list", () => {
 		const listKey = githubListKey(scope);
 		const searchKey = githubSearchKey({
@@ -98,12 +133,14 @@ describe("query keys", () => {
 
 	it("cancels an in-flight comments read before invalidating it", async () => {
 		let releaseCancel: () => void = () => undefined;
-		const cancelQueries = vi.fn(
-			() =>
-				new Promise<void>((resolve) => {
-					releaseCancel = resolve;
-				})
-		);
+		const cancelQueries = vi
+			.fn(() => Promise.resolve())
+			.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						releaseCancel = resolve;
+					})
+			);
 		const invalidateQueries = vi.fn(() => Promise.resolve());
 		const queryClient = {
 			cancelQueries,

@@ -14,7 +14,7 @@ import { SelectionModal } from "./dialogs";
 import type { Selection } from "./diff-state";
 import { useListFilter } from "./filter-query";
 import { FilterBar } from "./filters";
-import { githubListKey } from "./query-keys";
+import { githubListKey, invalidateListQueries } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
@@ -604,10 +604,7 @@ function Lists({
 						label={query.isFetching ? "Refreshing..." : "Refresh"}
 						onPress={() => {
 							force.current = true;
-							// Also refreshes the filtered lists, whose keys extend this one.
-							void queryClient.invalidateQueries({
-								queryKey: githubListKey(scope),
-							});
+							void invalidateListQueries(queryClient, scope);
 						}}
 						theme={theme}
 					/>

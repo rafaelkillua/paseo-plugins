@@ -180,7 +180,15 @@ function LabelPicker({
 	if (!data) {
 		return <Note theme={theme}>Loading labels...</Note>;
 	}
-	if (data.labels.length === 0) {
+	// A chosen label that was renamed or deleted must stay removable.
+	const known = new Set(data.labels.map(({ name }) => name));
+	const options = [
+		...data.labels,
+		...filter.labels
+			.filter((name) => !known.has(name))
+			.map((name) => ({ name, color: "" })),
+	];
+	if (options.length === 0) {
 		return <Note theme={theme}>This repository has no labels.</Note>;
 	}
 	const full = filter.labels.length >= MAX_FILTER_LABELS;
@@ -195,7 +203,7 @@ function LabelPicker({
 				nestedScrollEnabled
 				style={{ maxHeight: 132 }}
 			>
-				{data.labels.map((label) => {
+				{options.map((label) => {
 					const selected = filter.labels.includes(label.name);
 					return (
 						<Toggle

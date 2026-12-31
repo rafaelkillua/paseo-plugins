@@ -74,6 +74,7 @@ const PR_FIELDS =
 	"number,state,title,url,author,headRefName,headRefOid,updatedAt,isDraft";
 const ISSUE_FIELDS = "number,state,title,url,author,labels,updatedAt";
 const WHITESPACE = /\s+/u;
+const CSV_SPECIAL = /[",]/u;
 /** A login, a GitHub App (`app/name`, as `gh` prints it) or the viewer. */
 const USER_PATTERN = /^(?:@me|(?:app\/)?[\w-]+(?:\[bot\])?)$/u;
 
@@ -420,10 +421,11 @@ function rejection(result: PromiseSettledResult<unknown>): string | null {
 		: null;
 }
 
-async function readRecentRuns(cwd: string) {
+async function readRecentRuns(cwd: string, pin: string[] = []) {
 	const runs = await gh<Raw[]>(cwd, [
 		"run",
 		"list",
+		...pin,
 		"--limit",
 		"200",
 		"--json",
@@ -555,6 +557,16 @@ export async function listGitHub(
 	return pending;
 }
 
+/** Keeps a read on the verified repository, whatever the remote says by then. */
+async function pinnedRepo(cwd: string, expected: RepositoryRef) {
+	const { hostname, owner, name } = await resolveVerifiedRepo(cwd, expected);
+	return ["--repo", `${hostname}/${owner}/${name}`];
+}
+
+/** `gh` inspects `--search` for `is:` and `type:`, but `--label` splits on commas. */
+const isFlagLabel = (name: string) =>
+	name.includes(":") && !CSV_SPECIAL.test(name);
+
 function userQualifier(name: "author" | "assignee", login: string): string {
 	if (!USER_PATTERN.test(login)) {
 		throw new Error(`Invalid ${name}: use a GitHub username or @me.`);
@@ -575,16 +587,18 @@ function searchQuery(kind: Kind, filter: ListFilter): string {
 		.map((word) => `"${word}"`);
 	const terms = [
 		...words,
-		...filter.labels.map(
-			(name) => `label:"${name.replace(/["\\]/gu, "\\$&")}"`
-		),
+		...filter.labels
+			.filter((name) => !isFlagLabel(name))
+			.map((name) => `label:"${name.replace(/["\\]/gu, "\\$&")}"`),
 		...(filter.author ? [userQualifier("author", filter.author)] : []),
 		...(filter.assignee ? [userQualifier("assignee", filter.assignee)] : []),
 		// `gh` and GitHub count a merged pull request as closed.
 		...(kind === "pr" && filter.state === "closed" ? ["is:unmerged"] : []),
 	];
 	// The search API sorts by relevance; the plain list, newest first.
-	return terms.length > 0 ? [...terms, "sort:created-desc"].join(" ") : "";
+	return terms.length > 0 || filter.labels.length > 0
+		? [...terms, "sort:created-desc"].join(" ")
+		: "";
 }
 
 export async function searchItems(
@@ -593,16 +607,18 @@ export async function searchItems(
 ): Promise<RpcOutput<typeof searchRpc>> {
 	const search = searchQuery(kind, filter);
 	const cwd = await directoryOf(context, workspaceId);
-	await resolveVerifiedRepo(cwd, repository);
+	const pin = await pinnedRepo(cwd, repository);
 	const items = gh<Raw[]>(cwd, [
 		kind,
 		"list",
+		...pin,
 		"--state",
 		filter.state,
 		"--limit",
 		String(LIST_LIMIT),
 		"--json",
 		kind === "pr" ? PR_FIELDS : ISSUE_FIELDS,
+		...filter.labels.filter(isFlagLabel).flatMap((name) => ["--label", name]),
 		...(search ? ["--search", search] : []),
 	]);
 	if (kind === "issue") {
@@ -613,7 +629,10 @@ export async function searchItems(
 			runError: null,
 		};
 	}
-	const [prs, runs] = await Promise.allSettled([items, readRecentRuns(cwd)]);
+	const [prs, runs] = await Promise.allSettled([
+		items,
+		readRecentRuns(cwd, pin),
+	]);
 	if (prs.status === "rejected") {
 		throw prs.reason;
 	}
@@ -631,10 +650,11 @@ export async function getLabels(
 	context: PluginHandlerContext
 ): Promise<RpcOutput<typeof labelsRpc>> {
 	const cwd = await directoryOf(context, workspaceId);
-	await resolveVerifiedRepo(cwd, repository);
+	const pin = await pinnedRepo(cwd, repository);
 	const raw = await gh(cwd, [
 		"label",
 		"list",
+		...pin,
 		"--sort",
 		"name",
 		"--limit",
