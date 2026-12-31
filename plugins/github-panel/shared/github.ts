@@ -133,7 +133,7 @@ export const listRpc = defineRpc({
 	}),
 });
 
-/** Maximum number of repository labels offered as filters. */
+/** Maximum repository labels offered, or changes submitted in one edit. */
 export const LABEL_LIMIT = 200;
 
 /** Maximum length of the text filter. */
@@ -184,6 +184,38 @@ export const labelsRpc = defineRpc({
 		repository: repositoryRef,
 	}),
 	output: z.object({ labels: z.array(label) }),
+});
+
+// Count Unicode characters, excluding control characters and unpaired surrogates.
+const labelName = z
+	.string()
+	.regex(/^[^\p{Cc}\p{Cs}]{1,50}$/u)
+	.refine((name) => name.trim().length > 0);
+
+export const editLabelsRpc = defineRpc({
+	name: "github.labels.edit",
+	input: z
+		.object({
+			workspaceId: z.string().min(1),
+			repository: repositoryRef,
+			number: z.number().int().positive(),
+			add: z.array(labelName).max(LABEL_LIMIT),
+			// Dot segments in a DELETE path can target a different endpoint.
+			remove: z
+				.array(labelName.refine((name) => name !== "." && name !== ".."))
+				.max(LABEL_LIMIT),
+		})
+		.refine(({ add, remove }) => {
+			const count = add.length + remove.length;
+			if (count === 0 || count > LABEL_LIMIT) {
+				return false;
+			}
+			const names = new Set(
+				[...add, ...remove].map((name) => name.toLowerCase())
+			);
+			return names.size === count;
+		}, "Choose distinct labels to add or remove."),
+	output: z.object({ ok: z.literal(true) }),
 });
 
 const itemRef = z.object({

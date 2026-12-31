@@ -25,10 +25,11 @@ import { useDetailQuery } from "./detail-query";
 import { DiffDialog } from "./diff";
 import type { Selection } from "./diff-state";
 import { isDiffView, showView, toggleFile } from "./diff-state";
+import { LabelEditor } from "./label-editor";
 import type { MergeAction } from "./merge";
 import { ActionRow, MergeConfirmation, useMergeAction } from "./merge";
 import type { CommentTarget } from "./query-keys";
-import { githubCiKey } from "./query-keys";
+import { githubCiKey, githubDetailKey } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
@@ -145,6 +146,15 @@ function DetailDialog({
 				{data?.labels.map((label) => (
 					<LabelChip key={label.name} label={label} theme={theme} />
 				))}
+				{data ? (
+					<LabelEditor
+						disabled={query.isFetching || query.isError}
+						key={JSON.stringify(githubDetailKey(target))}
+						labels={data.labels}
+						target={target}
+						theme={theme}
+					/>
+				) : null}
 			</View>
 			<ActionRow
 				fetching={query.isFetching}

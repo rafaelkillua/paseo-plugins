@@ -32,6 +32,7 @@ import type {
 import {
 	COMMENT_LIMIT,
 	COMMIT_SHA_PATTERN,
+	editLabelsRpc,
 	LABEL_LIMIT,
 	LIST_LIMIT,
 	MAX_COMMENT_CHARS,
@@ -165,6 +166,22 @@ const DELETE_MESSAGES: GhWriteMessages = {
 			? `Could not delete the comment: ${detail}\n\n${DELETE_MAYBE_DELETED}`
 			: `Could not delete the comment. ${DELETE_MAYBE_DELETED}`,
 };
+
+function labelMessages(partial: boolean): GhWriteMessages {
+	const warning = partial
+		? "Some label changes were applied. Refresh before retrying."
+		: "Label changes may have been applied. Refresh before retrying.";
+	return {
+		timeout: `Editing labels timed out. ${warning}`,
+		spawn: partial
+			? `Could not start gh to edit labels. ${warning}`
+			: "Could not start gh to edit labels.",
+		failure: (detail) =>
+			detail
+				? `Could not edit labels: ${detail}. ${warning}`
+				: `Could not edit labels. ${warning}`,
+	};
+}
 
 const MERGE_MESSAGES: GhWriteMessages = {
 	timeout: `Merging timed out. ${MERGE_MAYBE_APPLIED}`,
@@ -665,6 +682,52 @@ export async function getLabels(
 	return { labels: labels(raw) };
 }
 
+/** Both issues and pull requests use the issues API. Never replace the full set. */
+export async function editLabels(
+	input: RpcInput<typeof editLabelsRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof editLabelsRpc>> {
+	const parsed = editLabelsRpc.input.safeParse(input);
+	if (!parsed.success) {
+		throw new Error("Invalid label changes.");
+	}
+	const { workspaceId, repository, number, add, remove } = parsed.data;
+	const cwd = await directoryOf(context, workspaceId);
+	const { owner, name, hostname } = await resolveVerifiedRepo(cwd, repository);
+	const endpoint = `repos/${owner}/${name}/issues/${number}/labels`;
+	const api = ["api", "--hostname", hostname, "--method"];
+	try {
+		if (add.length > 0) {
+			await ghWrite(
+				cwd,
+				[
+					...api,
+					"POST",
+					"--header",
+					"Content-Type: application/json",
+					endpoint,
+					"--input",
+					"-",
+				],
+				JSON.stringify({ labels: add }),
+				labelMessages(false)
+			);
+		}
+		for (const [index, label] of remove.entries()) {
+			// biome-ignore lint/performance/noAwaitInLoops: Stop at the first failure, without racing other writes.
+			await ghWrite(
+				cwd,
+				[...api, "DELETE", `${endpoint}/${encodeURIComponent(label)}`],
+				"",
+				labelMessages(add.length > 0 || index > 0)
+			);
+		}
+		return { ok: true };
+	} finally {
+		invalidateListCache(cwd);
+	}
+}
+
 const MERGE_PERMISSIONS = new Set(["ADMIN", "MAINTAIN", "WRITE"]);
 
 /** Free private repositories have no rulesets and answer the rules read with this. */
@@ -788,7 +851,7 @@ export async function getDetail(
 		title: String(data.title ?? ""),
 		body: truncateBody(body, "description"),
 		author: String(data.author?.login ?? ""),
-		labels: labels(data.labels).slice(0, 6),
+		labels: labels(data.labels),
 		pr:
 			kind === "pr"
 				? {

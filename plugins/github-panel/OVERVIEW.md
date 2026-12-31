@@ -8,13 +8,14 @@ A view of the GitHub repository behind each workspace: open pull requests, open 
 - Filters each list on its own by state (open, closed, merged for pull requests, or all), text, labels, author and assignee. The filters search the whole repository.
 - Shows the CI state of each pull request, then the workflow runs and jobs with duration and current step.
 - Shows the description of a pull request or issue, with a link to open it on GitHub.
+- Choose **Edit labels** on an issue or pull request, select or deselect labels, then choose **Save** or **Cancel**. The picker offers the first 200 repository labels by name and any other labels shown on the item.
 - Shows the pull request diff inside the dialog on request, with per-file collapsible diffs, status tags for added, removed and renamed files, and links to GitHub.
 - Merges an open pull request after a confirmation dialog, with a method that the repository settings and the base branch rulesets allow.
 - Shows the latest conversation comments on a pull request or issue, oldest first, marks minimized comments, and lets you post a new comment, edit one you can edit on GitHub, or delete one you can delete on GitHub.
 
 ## Setup
 
-The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authenticated. The workspace directory must be a GitHub repository that `gh` can read. Posting, editing or deleting a comment also needs a `gh` token with write permission on the repository's issues and pull requests. Merging needs write permission on the repository contents.
+The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authenticated. The workspace directory must be a GitHub repository that `gh` can read. Changing labels or posting, editing or deleting a comment also needs a `gh` token with write permission on the repository's issues and pull requests. Merging needs write permission on the repository contents.
 
 ## What it runs
 
@@ -22,7 +23,8 @@ The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authen
 - Read commands: `repo view`, `pr list`, `pr view`, `issue list`, `issue view`, `label list`, `run list`, `run view`, `api --hostname <host> repos/<owner>/<repo>/pulls/<number>/files?per_page=100` to read the pull request diff when requested, and `api graphql --hostname <host>` to read the last 100 conversation comments with `comments(last: 100)`, including the comment's REST id (`fullDatabaseId`, falling back to `databaseId`/`id`) and whether the viewer can edit or delete each comment.
 - Write commands: `pr comment --body-file -` or `issue comment --body-file -` to post a comment; `api --hostname <host> --method PATCH repos/<owner>/<repo>/issues/comments/<id> --input -` to edit a comment the viewer can edit, with the body on stdin; and `api --hostname <host> --method DELETE repos/<owner>/<repo>/issues/comments/<id>` to delete a comment the viewer can delete, after confirmation.
 - To offer merge methods: `api --hostname <host> --paginate --slurp repos/<owner>/<repo>/rules/branches/<base>`. If it fails, merging is disabled, except where the GitHub plan has no rulesets.
-- Merge command, after confirmation: `api --hostname <host> --method PUT repos/<owner>/<repo>/pulls/<number>/merge --input -`, with the method and the head commit on stdin, after `pr view --json baseRefName` confirms that the base branch did not change. Other write actions (editing an issue or pull request, close, rerun) remain out of scope (see [ADR 0002](../../docs/adr/0002-comments-through-host-gh.md), [ADR 0003](../../docs/adr/0003-edit-comments-through-host-gh.md), [ADR 0004](../../docs/adr/0004-delete-comments-through-host-gh.md) and [ADR 0005](../../docs/adr/0005-merge-pull-requests-through-host-gh.md)).
+- Label changes, only on Save: `gh api` adds labels with `POST /repos/{owner}/{repo}/issues/{number}/labels` and removes each with `DELETE /repos/{owner}/{repo}/issues/{number}/labels/{name}`. If a request fails, earlier changes may still apply. See [ADR 0006](../../docs/adr/0006-edit-labels-through-host-gh.md).
+- Merge command, after confirmation: `api --hostname <host> --method PUT repos/<owner>/<repo>/pulls/<number>/merge --input -`, with the method and the head commit on stdin, after `pr view --json baseRefName` confirms that the base branch did not change. Other write actions (editing titles or descriptions, close, rerun) remain out of scope (see [ADR 0002](../../docs/adr/0002-comments-through-host-gh.md), [ADR 0003](../../docs/adr/0003-edit-comments-through-host-gh.md), [ADR 0004](../../docs/adr/0004-delete-comments-through-host-gh.md) and [ADR 0005](../../docs/adr/0005-merge-pull-requests-through-host-gh.md)).
 - An automatic refresh of the CI dialog every 30 seconds while it is open.
 - With a filter, `pr list` or `issue list` again, with `--state` and, for every other filter, `--search`. Typing waits for a pause before it searches.
 - Nothing is stored on disk. Filters are kept in memory for each workspace, for at most 50 lists, until the app reloads.

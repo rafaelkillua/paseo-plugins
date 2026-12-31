@@ -3,6 +3,7 @@ import {
 	addComment,
 	deleteComment,
 	editComment,
+	editLabels,
 	getCi,
 	getComments,
 	getDetail,
@@ -20,6 +21,7 @@ import {
 	detailRpc,
 	diffRpc,
 	editCommentRpc,
+	editLabelsRpc,
 	labelsRpc,
 	listRpc,
 	mergeRpc,
@@ -30,6 +32,7 @@ export default function contribute(server: PluginServerContext) {
 	server.handle(listRpc, listGitHub);
 	server.handle(searchRpc, searchItems);
 	server.handle(labelsRpc, getLabels);
+	server.handle(editLabelsRpc, editLabels);
 	server.handle(detailRpc, getDetail);
 	server.handle(ciRpc, getCi);
 	server.handle(diffRpc, getDiff);

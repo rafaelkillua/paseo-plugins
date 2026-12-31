@@ -158,18 +158,24 @@ function UserField({
 	);
 }
 
-function LabelPicker({
+export function LabelPicker({
 	theme,
-	filter,
+	names,
+	pinned = [],
+	disabled,
+	limit,
 	repository,
 	scope,
-	onChange,
+	onToggle,
 }: {
 	theme: PluginTheme;
-	filter: ListFilter;
+	names: string[];
+	pinned?: string[];
+	disabled?: boolean;
+	limit?: number;
 	repository: RepositoryRef;
 	scope: Scope;
-	onChange: (filter: ListFilter) => void;
+	onToggle: (name: string) => void;
 }) {
 	const { data, error } = useLabelsQuery(repository, scope);
 	if (error) {
@@ -182,18 +188,18 @@ function LabelPicker({
 	if (!data) {
 		return <Note theme={theme}>Loading labels...</Note>;
 	}
-	// A chosen label that was renamed or deleted must stay removable.
+	// Keep selections removable and let editors undo removals outside the first page.
 	const known = new Set(data.labels.map(({ name }) => name));
 	const options = [
 		...data.labels,
-		...filter.labels
+		...Array.from(new Set([...pinned, ...names]))
 			.filter((name) => !known.has(name))
 			.map((name) => ({ name, color: "" })),
 	];
 	if (options.length === 0) {
 		return <Note theme={theme}>This repository has no labels.</Note>;
 	}
-	const full = filter.labels.length >= MAX_FILTER_LABELS;
+	const full = limit !== undefined && names.length >= limit;
 	return (
 		<>
 			<ScrollView
@@ -206,13 +212,13 @@ function LabelPicker({
 				style={{ maxHeight: 132 }}
 			>
 				{options.map((label) => {
-					const selected = filter.labels.includes(label.name);
+					const selected = names.includes(label.name);
 					return (
 						<Toggle
 							accessibilityLabel={`Label ${label.name}`}
-							disabled={full && !selected}
+							disabled={disabled || (full && !selected)}
 							key={label.name}
-							onPress={() => onChange(toggleLabel(filter, label.name))}
+							onPress={() => onToggle(label.name)}
 							selected={selected}
 							theme={theme}
 						>
@@ -312,8 +318,9 @@ export function FilterBar({
 						value={filter.assignee}
 					/>
 					<LabelPicker
-						filter={filter}
-						onChange={onChange}
+						limit={MAX_FILTER_LABELS}
+						names={filter.labels}
+						onToggle={(name) => onChange(toggleLabel(filter, name))}
 						repository={repository}
 						scope={scope}
 						theme={theme}
