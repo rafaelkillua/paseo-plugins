@@ -32,6 +32,56 @@ export function repositoryKey(repository: {
 	return `${repository.hostname.toLowerCase()}/${repository.nameWithOwner.toLowerCase()}`;
 }
 
+const IMAGE_EXTENSION = /\.(?<extension>png|jpe?g|gif|webp)$/iu;
+
+const ATTACHMENT =
+	/^https:\/\/github\.com\/user-attachments\/assets\/(?<id>[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/u;
+
+/** The asset id of a file dragged into a github.com text box, or null. */
+export function parseAttachment(url: string): string | null {
+	return ATTACHMENT.exec(url)?.groups?.id ?? null;
+}
+
+/**
+ * Reads a URL of an image file stored in `repository`, or null for any other
+ * URL. A ref that contains a slash is not supported.
+ */
+export function parseRepositoryImage(
+	url: string,
+	repository: { hostname: string; nameWithOwner: string }
+): { path: string; ref: string; extension: string } | null {
+	let parsed: URL;
+	let segments: string[];
+	try {
+		parsed = new URL(url);
+		segments = parsed.pathname.split("/").slice(1).map(decodeURIComponent);
+	} catch {
+		return null;
+	}
+	const host = parsed.hostname.toLowerCase();
+	const repositoryHost = repository.hostname.toLowerCase();
+	const [owner, name, ...rest] = segments;
+	if (
+		`${owner}/${name}`.toLowerCase() !== repository.nameWithOwner.toLowerCase()
+	) {
+		return null;
+	}
+	const isRaw =
+		host === "raw.githubusercontent.com" && repositoryHost === "github.com";
+	if (!isRaw) {
+		const view = rest.shift();
+		if (host !== repositoryHost || (view !== "blob" && view !== "raw")) {
+			return null;
+		}
+	}
+	const [ref, ...file] = rest;
+	const extension = IMAGE_EXTENSION.exec(file.at(-1) ?? "")?.groups?.extension;
+	if (parsed.protocol !== "https:" || !ref || !extension) {
+		return null;
+	}
+	return { path: file.join("/"), ref, extension: extension.toLowerCase() };
+}
+
 const comment = z.object({
 	id: z.string(),
 	databaseId: z.number().int().positive(),
@@ -266,6 +316,19 @@ export const commentsRpc = defineRpc({
 	name: "github.comments",
 	input: itemRef,
 	output: z.object({ comments: z.array(comment) }),
+});
+
+export const imageRpc = defineRpc({
+	name: "github.image",
+	input: z.object({
+		workspaceId: z.string(),
+		repository: repositoryRef,
+		/** The issue or pull request that shows the image. */
+		number: z.number().int().positive(),
+		url: z.string(),
+	}),
+	/** Null when the file is not an image that can be shown. */
+	output: z.object({ dataUri: z.string().nullable() }),
 });
 
 export const addCommentRpc = defineRpc({

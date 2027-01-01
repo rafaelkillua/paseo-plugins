@@ -23,6 +23,7 @@ import {
 	getComments,
 	getDetail,
 	getDiff,
+	getImage,
 	getLabels,
 	listGitHub,
 	mergePullRequest,
@@ -2206,5 +2207,107 @@ describe("pull request diff", () => {
 		await expect(
 			getDiff(diffInput(nextWorkspace(), { headSha: "abc" }), context)
 		).rejects.toThrow("Invalid head commit.");
+	});
+});
+
+describe("getImage", () => {
+	const imageRepository = { hostname: "github.com", nameWithOwner: "o/r" };
+	const view = { nameWithOwner: "o/r", url: "https://github.com/o/r" };
+	const url = "https://github.com/o/r/blob/shots/a/b.jpg?raw=true";
+
+	/** Answers `repo view`, then each REST path. */
+	function fakeFiles(files: Record<string, unknown>) {
+		vi.mocked(execCommand).mockImplementation((_file, args = []) =>
+			Promise.resolve({
+				stdout: JSON.stringify(
+					args[0] === "repo" ? view : files[args.at(-1) ?? ""]
+				),
+				stderr: "",
+			} as never)
+		);
+	}
+
+	const read = (imageUrl = url) =>
+		getImage(
+			{
+				workspaceId: nextWorkspace(),
+				repository: imageRepository,
+				number: 4,
+				url: imageUrl,
+			},
+			context
+		);
+
+	it("returns a repository image as a data URI", async () => {
+		fakeFiles({
+			"repos/o/r/contents/a/b.jpg?ref=shots": { size: 3, content: "YWJj\n" },
+		});
+		await expect(read()).resolves.toEqual({
+			dataUri: "data:image/jpeg;base64,YWJj",
+		});
+	});
+
+	it("reads a file over 1 MB through the blobs API", async () => {
+		fakeFiles({
+			"repos/o/r/contents/a/b.jpg?ref=shots": {
+				size: 2_000_000,
+				content: "",
+				sha: "f00",
+			},
+			"repos/o/r/git/blobs/f00": { content: "YWJj" },
+		});
+		await expect(read()).resolves.toEqual({
+			dataUri: "data:image/jpeg;base64,YWJj",
+		});
+	});
+
+	it("skips a file too large to send", async () => {
+		fakeFiles({
+			"repos/o/r/contents/a/b.jpg?ref=shots": { size: 6_000_000 },
+		});
+		await expect(read()).resolves.toEqual({ dataUri: null });
+	});
+
+	it.each([
+		"https://github.com/other/r/blob/main/a.png",
+		"https://example.com/o/r/blob/main/a.png",
+		"https://github.com/o/r/blob/main/secrets.txt",
+	])("rejects %s", async (imageUrl) => {
+		fakeFiles({});
+		await expect(read(imageUrl)).rejects.toThrow(
+			"Not an image of this repository."
+		);
+	});
+
+	const id = "3fc26dc2-6770-484b-a1fc-9268f8717fae";
+	const attachment = `https://github.com/user-attachments/assets/${id}`;
+	const signed = `https://private-user-images.githubusercontent.com/1/2-${id}.jpg?jwt=a.b-c`;
+
+	it("downloads an attachment through the signed link of a comment", async () => {
+		fakeFiles({
+			"repos/o/r/issues/4": { body_html: "<p>none</p>" },
+			"repos/o/r/issues/4/comments?per_page=100": [
+				[{ body_html: `<img src="${signed}">` }],
+			],
+		});
+		const fetch = vi
+			.fn()
+			.mockResolvedValue(
+				new Response("abc", { headers: { "content-type": "image/jpeg" } })
+			);
+		vi.stubGlobal("fetch", fetch);
+		await expect(read(attachment)).resolves.toEqual({
+			dataUri: "data:image/jpeg;base64,YWJj",
+		});
+		expect(fetch.mock.calls[0]?.[0]).toBe(signed);
+		vi.unstubAllGlobals();
+	});
+
+	it("leaves an attachment without a signed link alone", async () => {
+		fakeFiles({
+			"repos/o/r/issues/4": { body_html: "" },
+			"repos/o/r/issues/4/comments?per_page=100": [[]],
+		});
+		await expect(read(attachment)).resolves.toEqual({ dataUri: null });
 	});
 });
