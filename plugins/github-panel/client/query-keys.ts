@@ -56,6 +56,12 @@ export const githubDetailKey = ({
 }: CommentTarget) =>
 	["github-detail", scope, repositoryKey(repository), kind, number] as const;
 
+export const githubImageKey = (
+	scope: Scope,
+	repository: RepositoryRef,
+	url: string
+) => ["github-image", scope, repositoryKey(repository), url] as const;
+
 export const githubCiKey = ({
 	scope,
 	repository,

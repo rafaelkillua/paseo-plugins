@@ -1,5 +1,5 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { Markdown, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect } from "react";
@@ -25,6 +25,7 @@ import { useDetailQuery } from "./detail-query";
 import { DiffDialog } from "./diff";
 import type { Selection } from "./diff-state";
 import { isDiffView, showView, toggleFile } from "./diff-state";
+import { GitHubMarkdown } from "./github-markdown";
 import { LabelEditor } from "./label-editor";
 import type { MergeAction } from "./merge";
 import { ActionRow, MergeConfirmation, useMergeAction } from "./merge";
@@ -46,8 +47,10 @@ function Description({
 	theme,
 	body,
 	error,
+	target,
 }: {
 	theme: PluginTheme;
+	target: CommentTarget;
 	body: string | undefined;
 	error: Error | null;
 }) {
@@ -62,7 +65,7 @@ function Description({
 		return <Note theme={theme}>Loading description...</Note>;
 	}
 	return body.trim() ? (
-		<Markdown>{body}</Markdown>
+		<GitHubMarkdown body={body} target={target} />
 	) : (
 		<Note theme={theme}>No description.</Note>
 	);
@@ -197,7 +200,12 @@ function DetailDialog({
 					</>
 				) : null}
 			</ActionRow>
-			<Description body={data?.body} error={query.error} theme={theme} />
+			<Description
+				body={data?.body}
+				error={query.error}
+				target={target}
+				theme={theme}
+			/>
 			<Comments
 				comment={comment}
 				edit={edit}

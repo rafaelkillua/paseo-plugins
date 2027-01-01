@@ -1,11 +1,12 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { Markdown, TextInput } from "@getpaseo/plugin/client/ui";
+import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Comment } from "../shared/github";
 import { commentsRpc, MAX_COMMENT_CHARS } from "../shared/github";
 import { formatMinimizedReason } from "./comment-format";
+import { GitHubMarkdown } from "./github-markdown";
 import type { CommentTarget } from "./query-keys";
 import { githubCommentsKey } from "./query-keys";
 import type { PluginTheme } from "./ui";
@@ -233,9 +234,11 @@ function CommentEditor({
 function MinimizedComment({
 	theme,
 	comment,
+	target,
 }: {
 	theme: PluginTheme;
 	comment: Comment;
+	target: CommentTarget;
 }) {
 	const [shown, setShown] = useState(false);
 	const reason = formatMinimizedReason(comment.minimizedReason);
@@ -254,7 +257,7 @@ function MinimizedComment({
 					tooltipAlign="left"
 				/>
 			</View>
-			{shown ? <Markdown>{comment.body}</Markdown> : null}
+			{shown ? <GitHubMarkdown body={comment.body} target={target} /> : null}
 		</>
 	);
 }
@@ -315,11 +318,13 @@ function DeleteComment({
 function CommentCard({
 	theme,
 	comment,
+	target,
 	edit,
 	remove,
 }: {
 	theme: PluginTheme;
 	comment: Comment;
+	target: CommentTarget;
 	edit: CommentEditInput;
 	remove: CommentDeleteInput;
 }) {
@@ -400,10 +405,10 @@ function CommentCard({
 				/>
 			) : null}
 			{!editing && comment.isMinimized ? (
-				<MinimizedComment comment={comment} theme={theme} />
+				<MinimizedComment comment={comment} target={target} theme={theme} />
 			) : null}
 			{editing || comment.isMinimized ? null : (
-				<Markdown>{comment.body}</Markdown>
+				<GitHubMarkdown body={comment.body} target={target} />
 			)}
 		</View>
 	);
@@ -475,6 +480,7 @@ export function Comments({
 					edit={edit}
 					key={item.id || String(item.databaseId)}
 					remove={remove}
+					target={target}
 					theme={theme}
 				/>
 			))}

@@ -18,6 +18,7 @@ import type {
 	diffRpc,
 	editCommentRpc,
 	ItemState,
+	imageRpc,
 	Kind,
 	Label,
 	ListFilter,
@@ -38,6 +39,8 @@ import {
 	MAX_COMMENT_CHARS,
 	MAX_DIFF_FILES,
 	MAX_DIFF_LINES,
+	parseAttachment,
+	parseRepositoryImage,
 	repositoryKey,
 } from "../shared/github";
 
@@ -47,6 +50,9 @@ const MAX_CACHE_ENTRIES = 50;
 const MAX_SHOWN_WORKFLOWS = 8;
 const MAX_BODY_CHARS = 40_000;
 const GH_MAX_BUFFER = 10 * 1024 * 1024;
+/** Its base64 form has to fit in `GH_MAX_BUFFER`. */
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const SHOWN_IMAGE_TYPE = /^image\/(?:png|jpeg|gif|webp)$/u;
 /**
  * Worst-case JSON/UTF-8 expansion for one full comments response: each body has
  * up to MAX_COMMENT_CHARS UTF-16 code units, which can become six ASCII bytes
@@ -954,6 +960,106 @@ export async function getComments(
 			const comment = toComment(node);
 			return comment ? [comment] : [];
 		}),
+	};
+}
+
+/**
+ * A private repository's attachment only opens with the signed link that GitHub
+ * puts in the rendered HTML, and that link expires within minutes.
+ */
+async function signedAttachment(
+	cwd: string,
+	{ owner, name, hostname }: ReturnType<typeof repoLocation>,
+	number: number,
+	id: string
+): Promise<string | null> {
+	const link = new RegExp(
+		`https://private-user-images\\.githubusercontent\\.com/\\d+/\\d+-${id}\\.\\w+\\?jwt=[\\w.-]+`,
+		"u"
+	);
+	const read = (endpoint: string, ...flags: string[]) =>
+		gh(
+			cwd,
+			[
+				"api",
+				"--hostname",
+				hostname,
+				"-H",
+				"Accept: application/vnd.github.full+json",
+				...flags,
+				`repos/${owner}/${name}/issues/${number}${endpoint}`,
+			],
+			COMMENTS_MAX_BUFFER
+		);
+	const find = (items: Raw[]) =>
+		items
+			.map((item) => link.exec(String(item.body_html ?? ""))?.[0])
+			.find(Boolean) ?? null;
+	return (
+		find([await read("")]) ??
+		find(
+			(
+				(await read("/comments?per_page=100", "--paginate", "--slurp")) as Raw[]
+			).flat()
+		)
+	);
+}
+
+async function downloadImage(url: string): Promise<string | null> {
+	const abort = new AbortController();
+	const timer = setTimeout(() => abort.abort(), EXEC_TIMEOUT_MS);
+	const response = await fetch(url, { signal: abort.signal }).finally(() =>
+		clearTimeout(timer)
+	);
+	const type = response.headers.get("content-type") ?? "";
+	const size = Number(response.headers.get("content-length"));
+	if (!(response.ok && SHOWN_IMAGE_TYPE.test(type)) || size > MAX_IMAGE_BYTES) {
+		return null;
+	}
+	const bytes = Buffer.from(await response.arrayBuffer());
+	return bytes.length > MAX_IMAGE_BYTES
+		? null
+		: `data:${type};base64,${bytes.toString("base64")}`;
+}
+
+export async function getImage(
+	{ workspaceId, repository, number, url }: RpcInput<typeof imageRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof imageRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	const location = await resolveVerifiedRepo(cwd, repository);
+	const { owner, name, hostname } = location;
+	const attachment = parseAttachment(url);
+	if (attachment) {
+		const signed = await signedAttachment(cwd, location, number, attachment);
+		return { dataUri: signed ? await downloadImage(signed) : null };
+	}
+	const image = parseRepositoryImage(url, repository);
+	if (!image) {
+		throw new Error("Not an image of this repository.");
+	}
+	const api = (endpoint: string): Promise<Raw> =>
+		gh(cwd, [
+			"api",
+			"--hostname",
+			hostname,
+			`repos/${owner}/${name}/${endpoint}`,
+		]);
+	const path = image.path.split("/").map(encodeURIComponent).join("/");
+	const file = await api(
+		`contents/${path}?ref=${encodeURIComponent(image.ref)}`
+	);
+	if (!(Number(file.size) <= MAX_IMAGE_BYTES)) {
+		return { dataUri: null };
+	}
+	// The contents API leaves out files over 1 MB; the blobs API has them.
+	const content = String(
+		file.content || (await api(`git/blobs/${String(file.sha)}`)).content || ""
+	).replace(/\s/gu, "");
+	const type =
+		image.extension === "jpg" ? "jpeg" : image.extension.toLowerCase();
+	return {
+		dataUri: content ? `data:image/${type};base64,${content}` : null,
 	};
 }
 

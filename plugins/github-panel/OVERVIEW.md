@@ -8,6 +8,7 @@ A view of the GitHub repository behind each workspace: open pull requests, open 
 - Filters each list on its own by state (open, closed, merged for pull requests, or all), text, labels, author and assignee. The filters search the whole repository.
 - Shows the CI state of each pull request, then the workflow runs and jobs with duration and current step.
 - Shows the description of a pull request or issue, with a link to open it on GitHub.
+- Shows the HTML that GitHub bodies often use (tables, collapsible sections, links and images) as Markdown, and the images stored in the repository or attached on github.com, private ones included.
 - Choose **Edit labels** on an issue or pull request, select or deselect labels, then choose **Save** or **Cancel**. The picker offers the first 200 repository labels by name and any other labels shown on the item.
 - Shows the pull request diff inside the dialog on request, with per-file collapsible diffs, status tags for added, removed and renamed files, and links to GitHub.
 - Merges an open pull request after a confirmation dialog, with a method that the repository settings and the base branch rulesets allow.
@@ -21,6 +22,8 @@ The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authen
 
 - `gh` on the daemon machine, inside the directory of the workspace, which the server resolves itself from the workspace id. It ignores `GH_REPO`.
 - Read commands: `repo view`, `pr list`, `pr view`, `issue list`, `issue view`, `label list`, `run list`, `run view`, `api --hostname <host> repos/<owner>/<repo>/pulls/<number>/files?per_page=100` to read the pull request diff when requested, and `api graphql --hostname <host>` to read the last 100 conversation comments with `comments(last: 100)`, including the comment's REST id (`fullDatabaseId`, falling back to `databaseId`/`id`) and whether the viewer can edit or delete each comment.
+- To show an image that a description or comment links from the same repository: `api --hostname <host> repos/<owner>/<repo>/contents/<path>?ref=<ref>`, and `git/blobs/<sha>` for files over 1 MB.
+- For an attached image (`github.com/user-attachments`): `api` on `repos/<owner>/<repo>/issues/<number>` and its `comments` to get the signed link GitHub renders, then the server downloads that link from `private-user-images.githubusercontent.com` without any token.
 - Write commands: `pr comment --body-file -` or `issue comment --body-file -` to post a comment; `api --hostname <host> --method PATCH repos/<owner>/<repo>/issues/comments/<id> --input -` to edit a comment the viewer can edit, with the body on stdin; and `api --hostname <host> --method DELETE repos/<owner>/<repo>/issues/comments/<id>` to delete a comment the viewer can delete, after confirmation.
 - To offer merge methods: `api --hostname <host> --paginate --slurp repos/<owner>/<repo>/rules/branches/<base>`. If it fails, merging is disabled, except where the GitHub plan has no rulesets.
 - Label changes, only on Save: `gh api` adds labels with `POST /repos/{owner}/{repo}/issues/{number}/labels` and removes each with `DELETE /repos/{owner}/{repo}/issues/{number}/labels/{name}`. If a request fails, earlier changes may still apply. See [ADR 0006](../../docs/adr/0006-edit-labels-through-host-gh.md).
@@ -34,6 +37,7 @@ The daemon machine needs Paseo 0.22.4 or newer and the GitHub CLI (`gh`), authen
 - The pull request and issue lists stop at 200 items each, newest first. The section count of the default list then shows the real total and how many are loaded; a filtered list shows `200+`.
 - The text filter matches whole words, all of which must be present. GitHub search qualifiers such as `is:draft` are treated as plain text. Several labels must all be present, up to 10. The filter offers the first 200 labels by name.
 - GitHub limits how many searches a user can run per minute. Past the limit, the list shows the error from `gh`.
+- Images up to 5 MB in PNG, JPEG, GIF or WebP are read from the repository. A branch name with a slash is not supported, and attached videos stay as links.
 - Long descriptions and comments are truncated at 40,000 characters for display. A comment the viewer can edit is sent in full to the editor, so saving it does not overwrite the rest with truncated text.
 - The detail dialog reads the latest 100 conversation comments in one GraphQL request. Pull request reviews and inline diff comments are not shown.
 - The pull request diff reads up to 100 files and up to 500 patch lines per file. Past either limit, or when GitHub omits a patch (for example binary or oversized files), the panel links to GitHub.
