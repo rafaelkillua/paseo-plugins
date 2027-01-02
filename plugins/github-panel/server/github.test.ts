@@ -13,6 +13,7 @@ import {
 	MAX_COMMENT_CHARS,
 	MAX_DIFF_FILES,
 	MAX_DIFF_LINES,
+	MAX_PR_COMMITS,
 } from "../shared/github";
 import {
 	addComment,
@@ -21,6 +22,7 @@ import {
 	editLabels,
 	getCi,
 	getComments,
+	getCommits,
 	getDetail,
 	getDiff,
 	getImage,
@@ -2206,6 +2208,219 @@ describe("pull request diff", () => {
 		).rejects.toThrow("Invalid pull request number.");
 		await expect(
 			getDiff(diffInput(nextWorkspace(), { headSha: "abc" }), context)
+		).rejects.toThrow("Invalid head commit.");
+	});
+});
+
+describe("pull request commits", () => {
+	const sha = "a".repeat(40);
+	const otherSha = "b".repeat(40);
+	const prUrl = "https://ghe.example.com/o/r/pull/7";
+	const commitsInput = (
+		workspaceId = nextWorkspace(),
+		overrides: Partial<Parameters<typeof getCommits>[0]> = {}
+	) => ({
+		workspaceId,
+		repository,
+		number: 7,
+		headSha: sha,
+		...overrides,
+	});
+
+	it("reads every page of commits and maps the message, author and date", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": { baseRefOid: otherSha, headRefOid: sha, url: prUrl },
+			"api --hostname": [
+				[
+					{
+						sha,
+						html_url: `https://ghe.example.com/o/r/commit/${sha}`,
+						author: { login: "octocat" },
+						commit: {
+							message: "feat: add commits\r\n\r\nIgnored body",
+							author: { name: "The Octocat", date: "2026-01-02T03:04:05Z" },
+						},
+					},
+				],
+				[
+					{
+						sha: otherSha,
+						html_url: `https://ghe.example.com/o/r/commit/${otherSha}`,
+						author: null,
+						commit: {
+							message: "fix: only a headline",
+							author: { name: "Mona Lisa" },
+							committer: {
+								name: "Mona Lisa",
+								date: "2026-01-03T00:00:00Z",
+							},
+						},
+					},
+				],
+			],
+		});
+
+		const result = await getCommits(commitsInput(), context);
+
+		expect(result).toEqual({
+			commits: [
+				{
+					sha,
+					title: "feat: add commits",
+					author: "octocat",
+					date: "2026-01-02T03:04:05Z",
+					url: `https://ghe.example.com/o/r/commit/${sha}`,
+				},
+				{
+					sha: otherSha,
+					title: "fix: only a headline",
+					author: "Mona Lisa",
+					date: "2026-01-03T00:00:00Z",
+					url: `https://ghe.example.com/o/r/commit/${otherSha}`,
+				},
+			],
+			commitsCut: false,
+			url: prUrl,
+		});
+		expect(sentArgs()).toContain(
+			"api --hostname ghe.example.com --paginate --slurp repos/o/r/pulls/7/commits?per_page=100"
+		);
+	});
+
+	it("caps the response at 250 commits and marks it truncated", async () => {
+		const toRaw = (index: number) => ({
+			sha: index.toString(16).padStart(40, "0"),
+			html_url: `https://ghe.example.com/o/r/commit/${index}`,
+			author: { login: "octocat" },
+			commit: {
+				message: `commit ${index}`,
+				author: { name: "The Octocat", date: "2026-01-02T03:04:05Z" },
+			},
+		});
+		const pages = [
+			Array.from({ length: 100 }, (_, index) => toRaw(index)),
+			Array.from({ length: 100 }, (_, index) => toRaw(index + 100)),
+			Array.from({ length: 51 }, (_, index) => toRaw(index + 200)),
+		];
+		fakeGh({
+			"repo view": repo,
+			"pr view": { baseRefOid: otherSha, headRefOid: sha, url: prUrl },
+			"api --hostname": pages,
+		});
+
+		const result = await getCommits(commitsInput(), context);
+
+		expect(result.commits).toHaveLength(MAX_PR_COMMITS);
+		expect(result.commits.at(-1)?.title).toBe(`commit ${MAX_PR_COMMITS - 1}`);
+		expect(result.commitsCut).toBe(true);
+	});
+
+	it("refuses to fetch commits after the workspace repository changes", async () => {
+		fakeGh({
+			"repo view": {
+				nameWithOwner: "o/other",
+				url: "https://ghe.example.com/o/other",
+			},
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getCommits(commitsInput(), context)).rejects.toThrow(
+			"The repository changed since this item was loaded."
+		);
+		expect(sentArgs()).toEqual(["repo view --json nameWithOwner,url"]);
+	});
+
+	it("rejects before reading commits when the pull request head already moved", async () => {
+		fakeGh({
+			"repo view": repo,
+			"pr view": { baseRefOid: otherSha, headRefOid: otherSha, url: prUrl },
+		});
+		vi.mocked(execCommand).mockClear();
+
+		await expect(getCommits(commitsInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(sentArgs().filter((args) => args.startsWith("api "))).toEqual([]);
+	});
+
+	it("rejects when a push updates the pull request head while reading commits", async () => {
+		let prViewCalls = 0;
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const call = `${args[0]} ${args[1]}`;
+			let payload: unknown = [];
+			if (call === "repo view") {
+				payload = repo;
+			} else if (call === "pr view") {
+				prViewCalls += 1;
+				payload =
+					prViewCalls === 1
+						? { baseRefOid: otherSha, headRefOid: sha, url: prUrl }
+						: { baseRefOid: otherSha, headRefOid: otherSha };
+			} else if (call === "api --hostname") {
+				payload = [
+					[
+						{
+							sha,
+							commit: { message: "first" },
+						},
+					],
+				];
+			}
+			return Promise.resolve({
+				stdout: JSON.stringify(payload),
+				stderr: "",
+			} as never);
+		});
+
+		await expect(getCommits(commitsInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(prViewCalls).toBe(2);
+	});
+
+	it("rejects when the pull request base changes while the head stays the same", async () => {
+		let prViewCalls = 0;
+		vi.mocked(execCommand).mockImplementation((_file, args = []) => {
+			const call = `${args[0]} ${args[1]}`;
+			let payload: unknown = [];
+			if (call === "repo view") {
+				payload = repo;
+			} else if (call === "pr view") {
+				prViewCalls += 1;
+				const fields = args.at(-1)?.split(",") ?? [];
+				const comparison: Record<string, string> = {
+					baseRefOid: prViewCalls === 1 ? "c".repeat(40) : "d".repeat(40),
+					headRefOid: sha,
+					url: prUrl,
+				};
+				payload = Object.fromEntries(
+					Object.entries(comparison).filter(([field]) => fields.includes(field))
+				);
+			} else if (call === "api --hostname") {
+				payload = [[{ sha, commit: { message: "first" } }]];
+			}
+			return Promise.resolve({
+				stdout: JSON.stringify(payload),
+				stderr: "",
+			} as never);
+		});
+
+		await expect(getCommits(commitsInput(), context)).rejects.toThrow(
+			"The pull request changed since it was loaded."
+		);
+		expect(prViewCalls).toBe(2);
+	});
+
+	it("rejects an unknown workspace, invalid pull request number and invalid head commit", async () => {
+		await expect(getCommits(commitsInput("/etc"), context)).rejects.toThrow(
+			"Unknown workspace: /etc"
+		);
+		await expect(
+			getCommits(commitsInput(nextWorkspace(), { number: 0 }), context)
+		).rejects.toThrow("Invalid pull request number.");
+		await expect(
+			getCommits(commitsInput(nextWorkspace(), { headSha: "abc" }), context)
 		).rejects.toThrow("Invalid head commit.");
 	});
 });

@@ -78,6 +78,20 @@ export const githubDiffKey = ({
 }: Omit<CommentTarget, "kind"> & { headSha: string }) =>
 	["github-diff", scope, repositoryKey(repository), number, headSha] as const;
 
+export const githubCommitsKey = ({
+	scope,
+	repository,
+	number,
+	headSha,
+}: Omit<CommentTarget, "kind"> & { headSha: string }) =>
+	[
+		"github-commits",
+		scope,
+		repositoryKey(repository),
+		number,
+		headSha,
+	] as const;
+
 /** Refreshes both the thread and the list after a comment write. */
 export async function invalidateCommentQueries(
 	queryClient: QueryClient,

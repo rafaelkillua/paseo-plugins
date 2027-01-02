@@ -21,6 +21,8 @@ import type {
 	CommentInput,
 } from "./comments";
 import { Comments } from "./comments";
+import { CommitsDialog } from "./commits";
+import { isCommitsView } from "./commits-state";
 import { useDetailQuery } from "./detail-query";
 import { DiffDialog } from "./diff";
 import type { Selection } from "./diff-state";
@@ -77,6 +79,7 @@ function DetailDialog({
 	selection,
 	onShowCi,
 	onShowDiff,
+	onShowCommits,
 	comment,
 	edit,
 	deletion,
@@ -88,6 +91,7 @@ function DetailDialog({
 	selection: Selection;
 	onShowCi: () => void;
 	onShowDiff: () => void;
+	onShowCommits: () => void;
 	comment: CommentInput;
 	edit: CommentEditInput;
 	deletion: CommentDeleteInput;
@@ -185,6 +189,12 @@ function DetailDialog({
 				/>
 				{selection.kind === "pr" ? (
 					<>
+						<Button
+							icon="GitCommit"
+							label="View commits"
+							onPress={onShowCommits}
+							theme={theme}
+						/>
 						<Button
 							icon="FileDiff"
 							label="View diff"
@@ -409,7 +419,10 @@ function modalTitle(selection: Selection | null): string {
 	if (selection?.kind !== "pr") {
 		return "Issue";
 	}
-	return selection.view === "ci" ? "CI" : "Pull request";
+	if (selection.view === "ci") {
+		return "CI";
+	}
+	return selection.view === "commits" ? "Commits" : "Pull request";
 }
 
 function DialogBody({
@@ -446,6 +459,18 @@ function DialogBody({
 			/>
 		);
 	}
+	if (isCommitsView(selection)) {
+		return (
+			<CommitsDialog
+				key={`${selection.item.number}:${selection.item.headSha}`}
+				onBack={() => onChange(showView(selection, "detail"))}
+				repository={repository}
+				scope={scope}
+				selection={selection}
+				theme={theme}
+			/>
+		);
+	}
 	if (isDiffView(selection)) {
 		return (
 			<DiffDialog
@@ -468,6 +493,11 @@ function DialogBody({
 			onShowCi={() => {
 				if (selection.kind === "pr") {
 					onChange(showView(selection, "ci"));
+				}
+			}}
+			onShowCommits={() => {
+				if (selection.kind === "pr") {
+					onChange(showView(selection, "commits"));
 				}
 			}}
 			onShowDiff={() => {

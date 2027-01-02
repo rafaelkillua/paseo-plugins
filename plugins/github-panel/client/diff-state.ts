@@ -10,11 +10,17 @@ import type { Scope } from "./ui";
 
 /** The expanded files live in the diff view, so leaving it discards them. */
 export type PrSelection = { kind: "pr"; item: PullRequest } & (
-	| { view: "detail" | "ci" }
+	| { view: "detail" | "ci" | "commits" }
 	| { view: "diff"; expandedFiles: ReadonlySet<string> }
 );
 
 export type DiffSelection = Extract<PrSelection, { view: "diff" }>;
+
+export interface CommitsSelection {
+	item: PullRequest;
+	kind: "pr";
+	view: "commits";
+}
 
 export type Selection = PrSelection | { kind: "issue"; item: Issue };
 

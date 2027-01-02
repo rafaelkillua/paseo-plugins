@@ -56,6 +56,7 @@ describe("diff view state", () => {
 		expect(isDiffView(issue)).toBe(false);
 		expect(isDiffView(detail)).toBe(false);
 		expect(isDiffView(showView(detail, "ci"))).toBe(false);
+		expect(isDiffView(showView(detail, "commits"))).toBe(false);
 		expect(isDiffView(showView(detail, "diff"))).toBe(true);
 		expect(isDiffView(showView(openDiff(detail), "detail"))).toBe(false);
 	});
