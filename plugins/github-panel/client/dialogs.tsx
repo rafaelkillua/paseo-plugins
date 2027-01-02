@@ -235,12 +235,14 @@ function CiDialog({
 	theme,
 	scope,
 	pr,
+	onBack,
 	onReport,
 	repository,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	pr: PullRequest;
+	onBack: () => void;
 	onReport: (report: CiReport) => void;
 	repository: RepositoryRef;
 }) {
@@ -277,15 +279,26 @@ function CiDialog({
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
 	return (
 		<>
-			<Text
+			<View
 				style={{
-					color: theme.colors.foreground,
-					fontSize: size.lg,
-					fontWeight: "600",
+					flexDirection: "row",
+					flexWrap: "wrap",
+					alignItems: "center",
+					gap: 8,
 				}}
 			>
-				#{pr.number} {pr.title}
-			</Text>
+				<Button label="← Back" onPress={onBack} theme={theme} />
+				<Text
+					style={{
+						color: theme.colors.foreground,
+						fontSize: size.lg,
+						fontWeight: "600",
+						flexShrink: 1,
+					}}
+				>
+					#{pr.number} {pr.title}
+				</Text>
+			</View>
 			<Text style={muted}>
 				{pr.branch} · {pr.headSha.slice(0, 7)}
 				{query.data
@@ -451,6 +464,7 @@ function DialogBody({
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
 			<CiDialog
+				onBack={() => onChange(showView(selection, "detail"))}
 				onReport={onCiReport}
 				pr={selection.item}
 				repository={repository}
