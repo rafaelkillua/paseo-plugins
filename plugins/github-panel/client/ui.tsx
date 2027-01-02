@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import type { PressableStateCallbackType, ViewStyle } from "react-native";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { CiState, ItemState, Kind, Label } from "../shared/github";
 
 export type PluginTheme = PluginWorkspacePanelProps["theme"];
@@ -24,11 +24,21 @@ export const CI_LABELS: Record<CiState, string> = {
 	none: "CI skipped or unknown",
 };
 
+/** Short visible CI text; the color dot is decoration, never the only state. */
+export const CI_BADGE_LABELS: Record<CiState, string> = {
+	passed: "CI passing",
+	running: "CI running",
+	failed: "CI failing",
+	skipped: "CI skipped",
+	none: "CI unknown",
+};
+
 export function fontSize(theme: PluginTheme) {
 	return {
 		sm: theme.fontSize?.sm ?? 12,
 		base: theme.fontSize?.base ?? 14,
 		lg: theme.fontSize?.lg ?? 16,
+		xl: theme.fontSize?.xl ?? 20,
 		code: theme.fontSize?.code ?? 12,
 	};
 }
@@ -46,16 +56,109 @@ export function ciColor(theme: PluginTheme, state: CiState): string {
 	return theme.colors.foregroundMuted;
 }
 
-/** react-native-web passes `hovered` to the style callback; React Native's types omit it. Never set on touch. */
+/** react-native-web passes `hovered` and `focused` to the style callback; React Native's types omit them. Never set on touch. */
 export function hoverStyle(
 	theme: PluginTheme,
 	base: ViewStyle,
-	idle = "transparent"
+	idle = "transparent",
+	disabled = false
 ) {
 	return (state: PressableStateCallbackType) => {
-		const active = state.pressed || (state as { hovered?: boolean }).hovered;
-		return [base, { backgroundColor: active ? theme.colors.surface2 : idle }];
+		const extended = state as PressableStateCallbackType & {
+			focused?: boolean;
+			hovered?: boolean;
+		};
+		const active = !disabled && (state.pressed || extended.hovered);
+		return [
+			base,
+			{
+				backgroundColor: active ? theme.colors.surface2 : idle,
+			},
+			extended.focused && !disabled ? focusOutline(theme) : null,
+		];
 	};
+}
+
+/** Inset keyboard-focus ring, drawn inside the control so scrollers cannot clip it. */
+export function focusOutline(
+	theme: PluginTheme,
+	color = theme.colors.foreground
+): ViewStyle {
+	return {
+		outlineColor: color,
+		outlineOffset: -2,
+		outlineStyle: "solid",
+		outlineWidth: 2,
+	};
+}
+
+const HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 };
+
+/** Web gets not-allowed; native iOS only accepts auto/pointer in RCTConvert. */
+export function controlCursor(disabled?: boolean): ViewStyle {
+	if (Platform.OS !== "web") {
+		return { cursor: disabled ? "auto" : "pointer" };
+	}
+	const cursor = (disabled
+		? "not-allowed"
+		: "pointer") as unknown as ViewStyle["cursor"];
+	return { cursor };
+}
+
+/** Selected-state toggle used by filters and merge methods. */
+export function Toggle({
+	theme,
+	accessibilityLabel,
+	selected,
+	disabled,
+	role = "button",
+	onPress,
+	children,
+}: {
+	theme: PluginTheme;
+	accessibilityLabel: string;
+	selected: boolean;
+	disabled?: boolean;
+	/** Exclusive choices use radio, multi-select toggles use checkbox. */
+	role?: "button" | "radio" | "checkbox";
+	onPress: () => void;
+	children: ReactNode;
+}) {
+	return (
+		<Pressable
+			accessibilityLabel={accessibilityLabel}
+			accessibilityRole={role}
+			accessibilityState={
+				role === "button"
+					? { selected, disabled }
+					: { checked: selected, disabled }
+			}
+			disabled={disabled}
+			hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
+			onPress={onPress}
+			style={hoverStyle(
+				theme,
+				{
+					flexDirection: "row",
+					alignItems: "center",
+					gap: 4,
+					paddingHorizontal: 8,
+					paddingVertical: 4,
+					borderRadius: 6,
+					borderWidth: 1,
+					borderColor: selected
+						? theme.colors.foregroundMuted
+						: theme.colors.surface2,
+					opacity: disabled ? 0.5 : 1,
+					...controlCursor(disabled),
+				},
+				selected ? theme.colors.surface2 : undefined,
+				disabled
+			)}
+		>
+			{children}
+		</Pressable>
+	);
 }
 
 export function formatRelative(iso: string): string {
@@ -110,9 +213,7 @@ export function Note({
 		? theme.colors.statusDanger
 		: theme.colors.foregroundMuted;
 	return (
-		<Text style={{ color, fontSize: fontSize(theme).sm, padding: 12 }}>
-			{children}
-		</Text>
+		<Text style={{ color, fontSize: fontSize(theme).sm }}>{children}</Text>
 	);
 }
 
@@ -120,6 +221,8 @@ export function Button({
 	theme,
 	label,
 	icon,
+	iconPosition = "right",
+	primary,
 	accessibilityLabel,
 	onPress,
 	disabled,
@@ -127,35 +230,82 @@ export function Button({
 }: {
 	theme: PluginTheme;
 	label?: string;
-	/** Lucide name, drawn after the label. */
+	/** Lucide name. */
 	icon?: string;
+	iconPosition?: "left" | "right";
+	/** Filled accent button for the main action of a view or form. */
+	primary?: boolean;
 	accessibilityLabel?: string;
 	onPress: () => void;
 	disabled?: boolean;
 	danger?: boolean;
 }) {
 	const size = fontSize(theme).sm;
-	const color = danger ? theme.colors.statusDanger : theme.colors.foreground;
+	const filled = primary && !danger;
+	let color = theme.colors.foreground;
+	let borderColor = theme.colors.surface2;
+	if (filled) {
+		color = theme.colors.accentForeground;
+		borderColor = theme.colors.accent;
+	} else if (danger) {
+		color = theme.colors.statusDanger;
+		borderColor = theme.colors.statusDanger;
+	}
 	return (
 		<Pressable
 			accessibilityLabel={accessibilityLabel}
 			accessibilityRole="button"
 			disabled={disabled}
+			hitSlop={HIT_SLOP}
 			onPress={onPress}
-			style={hoverStyle(theme, {
-				flexDirection: "row",
-				alignItems: "center",
-				gap: 4,
-				paddingHorizontal: 10,
-				paddingVertical: 5,
-				borderRadius: 6,
-				borderWidth: 1,
-				borderColor: danger ? theme.colors.statusDanger : theme.colors.surface2,
-				opacity: disabled ? 0.5 : 1,
-			})}
+			style={(state) => {
+				const extended = state as PressableStateCallbackType & {
+					focused?: boolean;
+					hovered?: boolean;
+				};
+				const active = !disabled && (state.pressed || extended.hovered);
+				let backgroundColor = "transparent";
+				if (filled) {
+					backgroundColor = theme.colors.accent;
+				} else if (active) {
+					backgroundColor = theme.colors.surface2;
+				}
+				let opacity = 1;
+				if (disabled) {
+					opacity = 0.5;
+				} else if (filled && active) {
+					opacity = 0.85;
+				}
+				return [
+					{
+						flexDirection: "row",
+						alignItems: "center",
+						gap: 4,
+						paddingHorizontal: 10,
+						paddingVertical: 5,
+						borderRadius: 6,
+						borderWidth: 1,
+						borderColor,
+						backgroundColor,
+						opacity,
+						...controlCursor(disabled),
+					},
+					extended.focused && !disabled
+						? focusOutline(
+								theme,
+								filled ? theme.colors.accentForeground : theme.colors.foreground
+							)
+						: null,
+				];
+			}}
 		>
+			{icon && iconPosition === "left" ? (
+				<Icon color={color} name={icon} size={size + 2} />
+			) : null}
 			{label ? <Text style={{ color, fontSize: size }}>{label}</Text> : null}
-			{icon ? <Icon color={color} name={icon} size={size + 2} /> : null}
+			{icon && iconPosition === "right" ? (
+				<Icon color={color} name={icon} size={size + 2} />
+			) : null}
 		</Pressable>
 	);
 }
@@ -191,6 +341,7 @@ export function IconButton({
 				accessibilityLabel={tooltip}
 				accessibilityRole="button"
 				disabled={disabled}
+				hitSlop={HIT_SLOP}
 				onBlur={() => setShowTooltip(false)}
 				onFocus={() => setShowTooltip(true)}
 				onHoverIn={() => setShowTooltip(true)}
@@ -199,14 +350,20 @@ export function IconButton({
 					setShowTooltip(false);
 					onPress();
 				}}
-				style={hoverStyle(theme, {
-					width: 28,
-					height: 28,
-					alignItems: "center",
-					justifyContent: "center",
-					borderRadius: 6,
-					opacity: disabled ? 0.4 : 1,
-				})}
+				style={hoverStyle(
+					theme,
+					{
+						width: 28,
+						height: 28,
+						alignItems: "center",
+						justifyContent: "center",
+						borderRadius: 6,
+						opacity: disabled ? 0.4 : 1,
+						...controlCursor(disabled),
+					},
+					"transparent",
+					disabled
+				)}
 			>
 				<Icon color={color} name={icon} size={size + 2} />
 			</Pressable>
@@ -279,6 +436,7 @@ export function StateBadge({
 				alignItems: "center",
 				gap: 4,
 				paddingHorizontal: 6,
+				paddingVertical: 2,
 				borderRadius: 999,
 				borderWidth: 1,
 				borderColor: badge.color,
@@ -303,6 +461,7 @@ export function LabelChip({
 				color: theme.colors.foreground,
 				fontSize: fontSize(theme).sm - 1,
 				paddingHorizontal: 6,
+				paddingVertical: 2,
 				borderRadius: 999,
 				borderWidth: 1,
 				borderColor: label.color ? `#${label.color}66` : theme.colors.surface2,

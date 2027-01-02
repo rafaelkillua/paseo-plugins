@@ -1,4 +1,5 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Platform, Pressable, Text, View } from "react-native";
 import type { PullRequestCommit, RepositoryRef } from "../shared/github";
@@ -39,15 +40,24 @@ function CommitRow({
 				gap: 4,
 			})}
 		>
-			<Text
-				style={{
-					color: theme.colors.foreground,
-					fontSize: size.base,
-					fontWeight: "600",
-				}}
-			>
-				{commit.title || "(no message)"}
-			</Text>
+			<View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+				<Text
+					style={{
+						flex: 1,
+						minWidth: 0,
+						color: theme.colors.foreground,
+						fontSize: size.base,
+						fontWeight: "600",
+					}}
+				>
+					{commit.title || "(no message)"}
+				</Text>
+				<Icon
+					color={theme.colors.foregroundMuted}
+					name="ExternalLink"
+					size={size.sm}
+				/>
+			</View>
 			<View
 				style={{
 					flexDirection: "row",
@@ -77,13 +87,11 @@ export function CommitsDialog({
 	scope,
 	selection,
 	repository,
-	onBack,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	selection: CommitsSelection;
 	repository: RepositoryRef;
-	onBack: () => void;
 }) {
 	const fetchCommits = useRpc(commitsRpc);
 	const query = useQuery(
@@ -99,26 +107,16 @@ export function CommitsDialog({
 
 	return (
 		<>
-			<View
+			<Text
 				style={{
-					flexDirection: "row",
-					flexWrap: "wrap",
-					alignItems: "center",
-					gap: 8,
+					color: theme.colors.foreground,
+					fontSize: size.lg,
+					fontWeight: "600",
+					flexShrink: 1,
 				}}
 			>
-				<Button label="← Back" onPress={onBack} theme={theme} />
-				<Text
-					style={{
-						color: theme.colors.foreground,
-						fontSize: size.lg,
-						fontWeight: "600",
-						flexShrink: 1,
-					}}
-				>
-					#{pr.number} Commits
-				</Text>
-			</View>
+				{pr.title}
+			</Text>
 			{data ? (
 				<View
 					style={{

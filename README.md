@@ -9,7 +9,7 @@ Plugins for [Paseo](https://paseo.sh).
 
 ## github-panel
 
-It opens as a workspace tab or in the Explorer, titled "Github Issues, PRs and CI".
+It opens as a workspace tab or in the Explorer, titled "GitHub".
 
 ![GitHub panel showing pull requests and issues](plugins/github-panel/assets/panel.png)
 

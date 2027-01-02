@@ -60,6 +60,7 @@ export function useListFilter(
 		resultKey: active ? JSON.stringify(applied) : "default",
 		data: query.data,
 		error: query.error?.message ?? null,
+		applied,
 		filter,
 		setFilter: (next: ListFilter) => {
 			setFilter(next);

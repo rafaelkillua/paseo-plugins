@@ -1,5 +1,6 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
@@ -12,7 +13,7 @@ import { snapshotOutdated, unavailableReason } from "./merge-state";
 import type { CommentTarget } from "./query-keys";
 import { githubDetailKey, invalidateListQueries } from "./query-keys";
 import type { PluginTheme } from "./ui";
-import { Button, fontSize, Note } from "./ui";
+import { Button, fontSize, Note, Toggle } from "./ui";
 
 const METHOD_LABELS: Record<MergeMethod, string> = {
 	merge: "Merge commit",
@@ -169,14 +170,31 @@ export function MergeConfirmation({
 				</Text>
 				<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
 					{methods.map((method) => (
-						<Button
+						<Toggle
+							accessibilityLabel={METHOD_LABELS[method]}
 							disabled={action.pending}
-							icon={method === selected ? "Check" : undefined}
 							key={method}
-							label={METHOD_LABELS[method]}
 							onPress={() => action.select(method)}
+							role="radio"
+							selected={method === selected}
 							theme={theme}
-						/>
+						>
+							{method === selected ? (
+								<Icon
+									color={theme.colors.foreground}
+									name="Check"
+									size={size.sm}
+								/>
+							) : null}
+							<Text
+								style={{
+									color: theme.colors.foreground,
+									fontSize: size.sm,
+								}}
+							>
+								{METHOD_LABELS[method]}
+							</Text>
+						</Toggle>
 					))}
 				</View>
 				{action.error ? (
@@ -203,6 +221,7 @@ export function MergeConfirmation({
 						theme={theme}
 					/>
 					<Button
+						danger
 						disabled={action.pending || query.isFetching || outdated}
 						label={action.pending ? "Merging..." : "Confirm merge"}
 						onPress={action.confirm}
@@ -250,7 +269,11 @@ export function ActionRow({
 					/>
 				) : null}
 			</View>
-			{showMerge && reason ? <Note theme={theme}>{reason}</Note> : null}
+			{showMerge && reason ? (
+				<View style={{ marginTop: 8 }}>
+					<Note theme={theme}>{reason}</Note>
+				</View>
+			) : null}
 		</View>
 	);
 }
