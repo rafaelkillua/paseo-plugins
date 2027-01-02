@@ -11,6 +11,7 @@ import type {
 	Comment,
 	ciRpc,
 	commentsRpc,
+	commitsRpc,
 	DiffFile,
 	DiffFileStatus,
 	deleteCommentRpc,
@@ -27,6 +28,7 @@ import type {
 	MergeInfo,
 	MergeMethod,
 	mergeRpc,
+	PullRequestCommit,
 	RepositoryRef,
 	searchRpc,
 } from "../shared/github";
@@ -39,6 +41,7 @@ import {
 	MAX_COMMENT_CHARS,
 	MAX_DIFF_FILES,
 	MAX_DIFF_LINES,
+	MAX_PR_COMMITS,
 	parseAttachment,
 	parseRepositoryImage,
 	repositoryKey,
@@ -48,6 +51,8 @@ const EXEC_TIMEOUT_MS = 15_000;
 const CACHE_TTL_MS = 30_000;
 const MAX_CACHE_ENTRIES = 50;
 const MAX_SHOWN_WORKFLOWS = 8;
+/** Maximum page size of the GitHub REST API. */
+const COMMIT_PAGE_SIZE = 100;
 const MAX_BODY_CHARS = 40_000;
 const GH_MAX_BUFFER = 10 * 1024 * 1024;
 /** Its base64 form has to fit in `GH_MAX_BUFFER`. */
@@ -1366,6 +1371,79 @@ function assertPrRevisionMatches(actual: unknown, expected: unknown) {
 	) {
 		throw new Error(PR_REVISION_CHANGED);
 	}
+}
+
+function toCommit(raw: Raw): PullRequestCommit {
+	const message = String(raw.commit?.message ?? "").replaceAll("\r\n", "\n");
+	return {
+		sha: String(raw.sha ?? ""),
+		title: message.split("\n", 1)[0] ?? "",
+		author:
+			String(raw.author?.login ?? "") ||
+			String(raw.commit?.author?.name ?? "") ||
+			String(raw.commit?.committer?.name ?? ""),
+		date: String(raw.commit?.author?.date ?? raw.commit?.committer?.date ?? ""),
+		url: String(raw.html_url ?? ""),
+	};
+}
+
+export async function getCommits(
+	{ workspaceId, repository, number, headSha }: RpcInput<typeof commitsRpc>,
+	context: PluginHandlerContext
+): Promise<RpcOutput<typeof commitsRpc>> {
+	const cwd = await directoryOf(context, workspaceId);
+	if (!(Number.isSafeInteger(number) && number > 0)) {
+		throw new Error("Invalid pull request number.");
+	}
+	if (!COMMIT_SHA_PATTERN.test(headSha)) {
+		throw new Error("Invalid head commit.");
+	}
+	const { owner, name, hostname } = await resolveVerifiedRepo(cwd, repository);
+	const repoSlug = `${hostname}/${owner}/${name}`;
+	const pr = await gh<Raw>(cwd, [
+		"pr",
+		"view",
+		String(number),
+		"--repo",
+		repoSlug,
+		"--json",
+		"baseRefOid,headRefOid,url",
+	]);
+	assertPrRevisionMatches(pr.headRefOid, headSha);
+	const pages = await gh<Raw[][]>(
+		cwd,
+		[
+			"api",
+			"--hostname",
+			hostname,
+			"--paginate",
+			"--slurp",
+			`repos/${owner}/${name}/pulls/${number}/commits?per_page=${COMMIT_PAGE_SIZE}`,
+		],
+		GH_MAX_BUFFER * 2
+	);
+	const latest = await gh<Raw>(cwd, [
+		"pr",
+		"view",
+		String(number),
+		"--repo",
+		repoSlug,
+		"--json",
+		"baseRefOid,headRefOid",
+	]);
+	assertPrRevisionMatches(latest.headRefOid, headSha);
+	// Retargeting keeps the head commit but changes the commits and base.
+	assertPrRevisionMatches(latest.baseRefOid, pr.baseRefOid);
+	const allCommits = pages.flat();
+	const url =
+		typeof pr.url === "string" && pr.url
+			? pr.url
+			: `https://${hostname}/${owner}/${name}/pull/${number}`;
+	return {
+		commits: allCommits.slice(0, MAX_PR_COMMITS).map(toCommit),
+		commitsCut: allCommits.length > MAX_PR_COMMITS,
+		url,
+	};
 }
 
 export async function getDiff(

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	githubCiKey,
 	githubCommentsKey,
+	githubCommitsKey,
 	githubDetailKey,
 	githubDiffKey,
 	githubLabelsKey,
@@ -108,6 +109,21 @@ describe("query keys", () => {
 			})
 		).not.toEqual(
 			githubDiffKey({
+				scope,
+				repository: sameNameOnGitHub.repository,
+				number: 7,
+				headSha: "abc",
+			})
+		);
+		expect(
+			githubCommitsKey({
+				scope,
+				repository,
+				number: 7,
+				headSha: "abc",
+			})
+		).not.toEqual(
+			githubCommitsKey({
 				scope,
 				repository: sameNameOnGitHub.repository,
 				number: 7,

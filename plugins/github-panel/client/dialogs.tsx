@@ -21,6 +21,8 @@ import type {
 	CommentInput,
 } from "./comments";
 import { Comments } from "./comments";
+import { CommitsDialog } from "./commits";
+import { isCommitsView } from "./commits-state";
 import { useDetailQuery } from "./detail-query";
 import { DiffDialog } from "./diff";
 import type { Selection } from "./diff-state";
@@ -77,6 +79,7 @@ function DetailDialog({
 	selection,
 	onShowCi,
 	onShowDiff,
+	onShowCommits,
 	comment,
 	edit,
 	deletion,
@@ -88,6 +91,7 @@ function DetailDialog({
 	selection: Selection;
 	onShowCi: () => void;
 	onShowDiff: () => void;
+	onShowCommits: () => void;
 	comment: CommentInput;
 	edit: CommentEditInput;
 	deletion: CommentDeleteInput;
@@ -186,6 +190,12 @@ function DetailDialog({
 				{selection.kind === "pr" ? (
 					<>
 						<Button
+							icon="GitCommit"
+							label="View commits"
+							onPress={onShowCommits}
+							theme={theme}
+						/>
+						<Button
 							icon="FileDiff"
 							label="View diff"
 							onPress={onShowDiff}
@@ -225,12 +235,14 @@ function CiDialog({
 	theme,
 	scope,
 	pr,
+	onBack,
 	onReport,
 	repository,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	pr: PullRequest;
+	onBack: () => void;
 	onReport: (report: CiReport) => void;
 	repository: RepositoryRef;
 }) {
@@ -267,15 +279,26 @@ function CiDialog({
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
 	return (
 		<>
-			<Text
+			<View
 				style={{
-					color: theme.colors.foreground,
-					fontSize: size.lg,
-					fontWeight: "600",
+					flexDirection: "row",
+					flexWrap: "wrap",
+					alignItems: "center",
+					gap: 8,
 				}}
 			>
-				#{pr.number} {pr.title}
-			</Text>
+				<Button label="← Back" onPress={onBack} theme={theme} />
+				<Text
+					style={{
+						color: theme.colors.foreground,
+						fontSize: size.lg,
+						fontWeight: "600",
+						flexShrink: 1,
+					}}
+				>
+					#{pr.number} {pr.title}
+				</Text>
+			</View>
 			<Text style={muted}>
 				{pr.branch} · {pr.headSha.slice(0, 7)}
 				{query.data
@@ -409,7 +432,10 @@ function modalTitle(selection: Selection | null): string {
 	if (selection?.kind !== "pr") {
 		return "Issue";
 	}
-	return selection.view === "ci" ? "CI" : "Pull request";
+	if (selection.view === "ci") {
+		return "CI";
+	}
+	return selection.view === "commits" ? "Commits" : "Pull request";
 }
 
 function DialogBody({
@@ -438,10 +464,23 @@ function DialogBody({
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
 			<CiDialog
+				onBack={() => onChange(showView(selection, "detail"))}
 				onReport={onCiReport}
 				pr={selection.item}
 				repository={repository}
 				scope={scope}
+				theme={theme}
+			/>
+		);
+	}
+	if (isCommitsView(selection)) {
+		return (
+			<CommitsDialog
+				key={`${selection.item.number}:${selection.item.headSha}`}
+				onBack={() => onChange(showView(selection, "detail"))}
+				repository={repository}
+				scope={scope}
+				selection={selection}
 				theme={theme}
 			/>
 		);
@@ -468,6 +507,11 @@ function DialogBody({
 			onShowCi={() => {
 				if (selection.kind === "pr") {
 					onChange(showView(selection, "ci"));
+				}
+			}}
+			onShowCommits={() => {
+				if (selection.kind === "pr") {
+					onChange(showView(selection, "commits"));
 				}
 			}}
 			onShowDiff={() => {

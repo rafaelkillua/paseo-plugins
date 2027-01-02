@@ -2,10 +2,10 @@
 
 Plugins for [Paseo](https://paseo.sh).
 
-| Plugin                                           | What it does                                                                                                                                                                                   |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [github-panel](plugins/github-panel/OVERVIEW.md) | Pull requests and issues (with filters) and CI status for each workspace's repository, view pull request diffs, change labels, post, edit or delete comments on them, and merge pull requests. |
-| [vercel-usage](plugins/vercel-usage/OVERVIEW.md) | Vercel AI Gateway Token Pass limits and credits in Paseo Usage.                                                                                                                                |
+| Plugin                                           | What it does                                                                                                                                                                                               |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [github-panel](plugins/github-panel/OVERVIEW.md) | Pull requests and issues (with filters) and CI status for each workspace's repository, view pull request commits and diffs, change labels, post, edit or delete comments on them, and merge pull requests. |
+| [vercel-usage](plugins/vercel-usage/OVERVIEW.md) | Vercel AI Gateway Token Pass limits and credits in Paseo Usage.                                                                                                                                            |
 
 ## github-panel
 

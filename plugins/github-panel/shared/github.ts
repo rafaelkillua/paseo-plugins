@@ -148,6 +148,9 @@ export const LIST_LIMIT = 200;
 /** Maximum number of conversation comments that the detail dialog reads. */
 export const COMMENT_LIMIT = 100;
 
+/** Maximum number of commits that the pull request commits view reads. */
+export const MAX_PR_COMMITS = 250;
+
 /** Maximum number of files that the pull request diff view reads. */
 export const MAX_DIFF_FILES = 100;
 
@@ -414,8 +417,34 @@ export const diffRpc = defineRpc({
 	}),
 });
 
+const prCommit = z.object({
+	sha: z.string(),
+	/** First line of the commit message. */
+	title: z.string(),
+	author: z.string(),
+	date: z.string(),
+	url: z.string(),
+});
+
+export const commitsRpc = defineRpc({
+	name: "github.commits",
+	input: z.object({
+		workspaceId: z.string().min(1),
+		repository: repositoryRef,
+		number: z.number().int().positive(),
+		headSha: z.string().regex(COMMIT_SHA_PATTERN),
+	}),
+	output: z.object({
+		commits: z.array(prCommit),
+		/** Whether the pull request has more commits than the view reads. */
+		commitsCut: z.boolean(),
+		url: z.string(),
+	}),
+});
+
 export type DiffFileStatus = z.infer<typeof diffFileStatus>;
 export type DiffFile = z.infer<typeof diffFile>;
+export type PullRequestCommit = z.infer<typeof prCommit>;
 export type MergeMethod = z.infer<typeof mergeMethod>;
 export type MergeInfo = z.infer<typeof mergeInfo>;
 export type ItemState = z.infer<typeof itemState>;
