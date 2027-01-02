@@ -1,5 +1,4 @@
-import { ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Kind, ListFilter, RepositoryRef } from "../shared/github";
@@ -17,7 +16,14 @@ import {
 	toggleLabel,
 } from "./filter-state";
 import type { PluginTheme, Scope } from "./ui";
-import { Button, fontSize, hoverStyle, LabelChip, Note } from "./ui";
+import {
+	Button,
+	controlCursor,
+	focusOutline,
+	fontSize,
+	Note,
+	Toggle,
+} from "./ui";
 
 const STATES: Record<Kind, ListFilter["state"][]> = {
 	pr: ["open", "closed", "merged", "all"],
@@ -30,48 +36,6 @@ const STATE_LABELS: Record<ListFilter["state"], string> = {
 	merged: "Merged",
 	all: "All",
 };
-
-function Toggle({
-	theme,
-	accessibilityLabel,
-	selected,
-	disabled,
-	onPress,
-	children,
-}: {
-	theme: PluginTheme;
-	accessibilityLabel: string;
-	selected: boolean;
-	disabled?: boolean;
-	onPress: () => void;
-	children: ReactNode;
-}) {
-	return (
-		<Pressable
-			accessibilityLabel={accessibilityLabel}
-			accessibilityRole="button"
-			accessibilityState={{ selected, disabled }}
-			disabled={disabled}
-			onPress={onPress}
-			style={hoverStyle(
-				theme,
-				{
-					paddingHorizontal: 8,
-					paddingVertical: 4,
-					borderRadius: 6,
-					borderWidth: 1,
-					borderColor: selected
-						? theme.colors.foregroundMuted
-						: theme.colors.surface2,
-					opacity: disabled ? 0.5 : 1,
-				},
-				selected ? theme.colors.surface2 : undefined
-			)}
-		>
-			{children}
-		</Pressable>
-	);
-}
 
 function Field({
 	theme,
@@ -88,20 +52,23 @@ function Field({
 	value: string;
 	onChange: (value: string) => void;
 }) {
+	const [focused, setFocused] = useState(false);
 	return (
 		<TextInput
 			accessibilityLabel={label}
 			autoCapitalize="none"
 			autoCorrect={false}
 			maxLength={maxLength}
+			onBlur={() => setFocused(false)}
 			onChangeText={onChange}
+			onFocus={() => setFocused(true)}
 			placeholder={placeholder}
 			placeholderTextColor={theme.colors.foregroundMuted}
 			style={{
 				flex: 1,
 				minWidth: 0,
 				borderWidth: 1,
-				borderColor: theme.colors.surface2,
+				borderColor: focused ? theme.colors.accent : theme.colors.surface2,
 				borderRadius: 6,
 				paddingHorizontal: 8,
 				paddingVertical: 5,
@@ -112,6 +79,78 @@ function Field({
 			underlineColorAndroid="transparent"
 			value={value}
 		/>
+	);
+}
+
+function LabelOption({
+	theme,
+	label,
+	selected,
+	disabled,
+	onPress,
+}: {
+	theme: PluginTheme;
+	label: { name: string; color: string };
+	selected: boolean;
+	disabled?: boolean;
+	onPress: () => void;
+}) {
+	const size = fontSize(theme).sm;
+	const tint = label.color ? `#${label.color}` : null;
+	return (
+		<Pressable
+			accessibilityLabel={`Label ${label.name}`}
+			accessibilityRole="checkbox"
+			accessibilityState={{ checked: selected, disabled }}
+			disabled={disabled}
+			hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
+			onPress={onPress}
+			style={(state) => {
+				const extended = state as { focused?: boolean; hovered?: boolean };
+				const active = state.pressed || extended.hovered;
+				let borderColor = theme.colors.surface2;
+				if (selected) {
+					borderColor = theme.colors.foreground;
+				} else if (tint) {
+					borderColor = `${tint}66`;
+				}
+				let backgroundColor = "transparent";
+				if (tint) {
+					backgroundColor = `${tint}${selected ? "44" : "22"}`;
+				} else if (selected) {
+					backgroundColor = theme.colors.surface2;
+				}
+				let opacity = 1;
+				if (disabled) {
+					opacity = 0.4;
+				} else if (active) {
+					opacity = 0.8;
+				}
+				return [
+					{
+						flexDirection: "row",
+						alignItems: "center",
+						gap: 4,
+						paddingHorizontal: 7,
+						paddingVertical: 3,
+						borderRadius: 999,
+						borderWidth: 1,
+						borderColor,
+						backgroundColor,
+						opacity,
+						...controlCursor(disabled),
+					},
+					extended.focused ? focusOutline(theme) : null,
+				];
+			}}
+		>
+			{selected ? (
+				<Icon color={theme.colors.foreground} name="Check" size={size} />
+			) : null}
+			<Text style={{ color: theme.colors.foreground, fontSize: size }}>
+				{label.name}
+			</Text>
+		</Pressable>
 	);
 }
 
@@ -214,16 +253,14 @@ export function LabelPicker({
 				{options.map((label) => {
 					const selected = names.includes(label.name);
 					return (
-						<Toggle
-							accessibilityLabel={`Label ${label.name}`}
+						<LabelOption
 							disabled={disabled || (full && !selected)}
 							key={label.name}
+							label={label}
 							onPress={() => onToggle(label.name)}
 							selected={selected}
 							theme={theme}
-						>
-							<LabelChip label={label} theme={theme} />
-						</Toggle>
+						/>
 					);
 				})}
 			</ScrollView>

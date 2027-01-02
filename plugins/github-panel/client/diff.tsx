@@ -357,14 +357,12 @@ export function DiffDialog({
 	selection,
 	repository,
 	onToggleFile,
-	onBack,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	selection: DiffSelection;
 	repository: RepositoryRef;
 	onToggleFile: (filename: string) => void;
-	onBack: () => void;
 }) {
 	const fetchDiff = useRpc(diffRpc);
 	const query = useQuery(
@@ -379,26 +377,16 @@ export function DiffDialog({
 
 	return (
 		<>
-			<View
+			<Text
 				style={{
-					flexDirection: "row",
-					flexWrap: "wrap",
-					alignItems: "center",
-					gap: 8,
+					color: theme.colors.foreground,
+					fontSize: size.lg,
+					fontWeight: "600",
+					flexShrink: 1,
 				}}
 			>
-				<Button label="← Back" onPress={onBack} theme={theme} />
-				<Text
-					style={{
-						color: theme.colors.foreground,
-						fontSize: size.lg,
-						fontWeight: "600",
-						flexShrink: 1,
-					}}
-				>
-					#{pr.number} Changes
-				</Text>
-			</View>
+				{pr.title}
+			</Text>
 			{data ? (
 				<View
 					style={{

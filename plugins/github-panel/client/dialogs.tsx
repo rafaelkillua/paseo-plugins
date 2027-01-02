@@ -1,5 +1,5 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect } from "react";
@@ -114,7 +114,7 @@ function DetailDialog({
 			<Text
 				style={{
 					color: theme.colors.foreground,
-					fontSize: size.lg,
+					fontSize: size.xl,
 					fontWeight: "600",
 				}}
 			>
@@ -210,12 +210,14 @@ function DetailDialog({
 					</>
 				) : null}
 			</ActionRow>
+			<View style={{ height: 1, backgroundColor: theme.colors.surface2 }} />
 			<Description
 				body={data?.body}
 				error={query.error}
 				target={target}
 				theme={theme}
 			/>
+			<View style={{ height: 1, backgroundColor: theme.colors.surface2 }} />
 			<Comments
 				comment={comment}
 				edit={edit}
@@ -235,14 +237,12 @@ function CiDialog({
 	theme,
 	scope,
 	pr,
-	onBack,
 	onReport,
 	repository,
 }: {
 	theme: PluginTheme;
 	scope: Scope;
 	pr: PullRequest;
-	onBack: () => void;
 	onReport: (report: CiReport) => void;
 	repository: RepositoryRef;
 }) {
@@ -279,26 +279,16 @@ function CiDialog({
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
 	return (
 		<>
-			<View
+			<Text
 				style={{
-					flexDirection: "row",
-					flexWrap: "wrap",
-					alignItems: "center",
-					gap: 8,
+					color: theme.colors.foreground,
+					fontSize: size.lg,
+					fontWeight: "600",
+					flexShrink: 1,
 				}}
 			>
-				<Button label="← Back" onPress={onBack} theme={theme} />
-				<Text
-					style={{
-						color: theme.colors.foreground,
-						fontSize: size.lg,
-						fontWeight: "600",
-						flexShrink: 1,
-					}}
-				>
-					#{pr.number} {pr.title}
-				</Text>
-			</View>
+				{pr.title}
+			</Text>
 			<Text style={muted}>
 				{pr.branch} · {pr.headSha.slice(0, 7)}
 				{query.data
@@ -378,6 +368,11 @@ function CiDialog({
 						<Text style={muted}>
 							{statusText(run.conclusion || run.status)}
 						</Text>
+						<Icon
+							color={theme.colors.foregroundMuted}
+							name="ExternalLink"
+							size={size.sm}
+						/>
 					</Pressable>
 					{run.jobs.map((job) => (
 						<Pressable
@@ -408,19 +403,28 @@ function CiDialog({
 									: `${formatDuration(job.durationSec)} · `}
 								{statusText(job.conclusion || job.status)}
 							</Text>
+							<Icon
+								color={theme.colors.foregroundMuted}
+								name="ExternalLink"
+								size={size.sm}
+							/>
 						</Pressable>
 					))}
 					{run.jobsError ? (
-						<Note danger theme={theme}>
-							Could not load jobs: {run.jobsError}
-						</Note>
+						<View style={{ padding: 12 }}>
+							<Note danger theme={theme}>
+								Could not load jobs: {run.jobsError}
+							</Note>
+						</View>
 					) : null}
 					{run.jobs.length === 0 && !run.jobsError ? (
-						<Note theme={theme}>
-							{run.state === "skipped"
-								? "Workflow skipped."
-								: "No job details."}
-						</Note>
+						<View style={{ padding: 12 }}>
+							<Note theme={theme}>
+								{run.state === "skipped"
+									? "Workflow skipped."
+									: "No job details."}
+							</Note>
+						</View>
 					) : null}
 				</View>
 			))}
@@ -429,13 +433,23 @@ function CiDialog({
 }
 
 function modalTitle(selection: Selection | null): string {
-	if (selection?.kind !== "pr") {
-		return "Issue";
+	if (!selection) {
+		return "";
+	}
+	const { number } = selection.item;
+	if (selection.kind !== "pr") {
+		return `Issue #${number}`;
 	}
 	if (selection.view === "ci") {
-		return "CI";
+		return `CI #${number}`;
 	}
-	return selection.view === "commits" ? "Commits" : "Pull request";
+	if (selection.view === "diff") {
+		return `Changes #${number}`;
+	}
+	if (selection.view === "commits") {
+		return `Commits #${number}`;
+	}
+	return `Pull request #${number}`;
 }
 
 function DialogBody({
@@ -464,7 +478,6 @@ function DialogBody({
 	if (selection.kind === "pr" && selection.view === "ci") {
 		return (
 			<CiDialog
-				onBack={() => onChange(showView(selection, "detail"))}
 				onReport={onCiReport}
 				pr={selection.item}
 				repository={repository}
@@ -477,7 +490,6 @@ function DialogBody({
 		return (
 			<CommitsDialog
 				key={`${selection.item.number}:${selection.item.headSha}`}
-				onBack={() => onChange(showView(selection, "detail"))}
 				repository={repository}
 				scope={scope}
 				selection={selection}
@@ -489,7 +501,6 @@ function DialogBody({
 		return (
 			<DiffDialog
 				key={`${selection.item.number}:${selection.item.headSha}`}
-				onBack={() => onChange(showView(selection, "detail"))}
 				onToggleFile={(filename) => onChange(toggleFile(selection, filename))}
 				repository={repository}
 				scope={scope}
@@ -537,6 +548,7 @@ function Dialog({
 	title,
 	open,
 	onClose,
+	onBack,
 	overlay,
 	children,
 }: {
@@ -545,6 +557,8 @@ function Dialog({
 	title: string;
 	open: boolean;
 	onClose: () => void;
+	/** Shown in the fixed header so long sub-views never hide the way back. */
+	onBack?: () => void;
 	/** Covers the dialog, inside its own modal layer. */
 	overlay: ReactNode;
 	children: ReactNode;
@@ -564,6 +578,27 @@ function Dialog({
 					contentContainerStyle={{ padding: 0, gap: 0 }}
 					scrollable={false}
 				>
+					{onBack ? (
+						<View
+							style={{
+								paddingHorizontal: 24,
+								paddingTop: 12,
+								paddingBottom: 12,
+								borderBottomWidth: 1,
+								borderBottomColor: theme.colors.surface2,
+							}}
+						>
+							<View style={{ flexDirection: "row" }}>
+								<Button
+									icon="ArrowLeft"
+									iconPosition="left"
+									label="Back"
+									onPress={onBack}
+									theme={theme}
+								/>
+							</View>
+						</View>
+					) : null}
 					<ScrollView
 						contentContainerStyle={{ padding: 24, gap: 16 }}
 						keyboardShouldPersistTaps="handled"
@@ -620,17 +655,39 @@ function Dialog({
 							paddingVertical: 12,
 							borderBottomWidth: 1,
 							borderBottomColor: theme.colors.surface2,
+							gap: 8,
 						}}
 					>
-						<Text
+						<View
 							style={{
-								color: theme.colors.foreground,
-								fontSize: fontSize(theme).base,
-								fontWeight: "600",
+								flexDirection: "row",
+								alignItems: "center",
+								gap: 8,
+								flex: 1,
+								minWidth: 0,
 							}}
 						>
-							{title}
-						</Text>
+							{onBack ? (
+								<Button
+									icon="ArrowLeft"
+									iconPosition="left"
+									label="Back"
+									onPress={onBack}
+									theme={theme}
+								/>
+							) : null}
+							<Text
+								numberOfLines={1}
+								style={{
+									color: theme.colors.foreground,
+									fontSize: fontSize(theme).base,
+									fontWeight: "600",
+									flexShrink: 1,
+								}}
+							>
+								{title}
+							</Text>
+						</View>
 						<Button
 							accessibilityLabel="Close dialog"
 							icon="X"
@@ -680,10 +737,16 @@ export function SelectionModal({
 	const { comment, deletion, edit } = useCommentActions(target);
 	const mergeAction = useMergeAction();
 	const { confirmation } = mergeAction;
+	let onBack: (() => void) | undefined;
+	if (selection?.kind === "pr" && selection.view !== "detail") {
+		const current = selection;
+		onBack = () => onChange(showView(current, "detail"));
+	}
 	return (
 		<Dialog
 			compact={compact}
 			// Escape and the close button dismiss the confirmation first.
+			onBack={onBack}
 			onClose={() => (confirmation ? mergeAction.close() : onChange(null))}
 			open={selection !== null}
 			overlay={

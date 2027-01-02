@@ -9,7 +9,7 @@ const GITHUB_ICON = {
 export default function contribute(client: PluginClientContext) {
 	client.addWorkspacePanel({
 		id: "github",
-		title: "Github Issues, PRs and CI",
+		title: "GitHub",
 		icon: GITHUB_ICON,
 		locations: ["workspace", "explorer"],
 		Component: GitHubPanel,

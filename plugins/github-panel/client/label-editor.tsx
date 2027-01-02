@@ -97,17 +97,18 @@ export function LabelEditor({
 			) : null}
 			<View style={{ flexDirection: "row", gap: 8 }}>
 				<Button
+					disabled={save.isPending}
+					label="Cancel"
+					onPress={() => setDraft(null)}
+					theme={theme}
+				/>
+				<Button
 					disabled={
 						disabled || save.isPending || count === 0 || count > LABEL_LIMIT
 					}
 					label={save.isPending ? "Saving..." : "Save"}
 					onPress={() => save.mutate(changes)}
-					theme={theme}
-				/>
-				<Button
-					disabled={save.isPending}
-					label="Cancel"
-					onPress={() => setDraft(null)}
+					primary
 					theme={theme}
 				/>
 			</View>

@@ -122,6 +122,7 @@ function CommentForm({
 }) {
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
+	const [focused, setFocused] = useState(false);
 	return (
 		<View style={{ gap: 8 }}>
 			<TextInput
@@ -129,13 +130,16 @@ function CommentForm({
 				editable={!pending}
 				maxLength={MAX_COMMENT_CHARS}
 				multiline
+				onBlur={() => setFocused(false)}
 				onChangeText={onChangeText}
+				onFocus={() => setFocused(true)}
 				placeholder={placeholder}
 				placeholderTextColor={theme.colors.foregroundMuted}
 				style={{
 					minHeight: 80,
 					borderWidth: 1,
-					borderColor: theme.colors.surface2,
+					borderColor:
+						focused && !pending ? theme.colors.accent : theme.colors.surface2,
 					borderRadius: 8,
 					padding: 10,
 					color: theme.colors.foreground,
@@ -176,6 +180,7 @@ function CommentForm({
 						disabled={submitDisabled}
 						label={pending ? pendingLabel : submitLabel}
 						onPress={onSubmit}
+						primary
 						theme={theme}
 					/>
 				</View>
@@ -249,12 +254,11 @@ function MinimizedComment({
 				{reason ? `: ${reason}` : ""}.
 			</Note>
 			<View style={{ flexDirection: "row", alignItems: "center" }}>
-				<IconButton
+				<Button
 					icon={shown ? "EyeOff" : "Eye"}
+					label={shown ? "Hide comment" : "Show comment"}
 					onPress={() => setShown((current) => !current)}
 					theme={theme}
-					tooltip={shown ? "Hide comment" : "Show comment"}
-					tooltipAlign="left"
 				/>
 			</View>
 			{shown ? <GitHubMarkdown body={comment.body} target={target} /> : null}
@@ -457,7 +461,7 @@ export function Comments({
 			<Text
 				style={{
 					color: theme.colors.foreground,
-					fontSize: size.base,
+					fontSize: size.lg,
 					fontWeight: "600",
 				}}
 			>

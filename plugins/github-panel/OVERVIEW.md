@@ -1,6 +1,6 @@
 # GitHub Panel
 
-A view of the GitHub repository behind each workspace: open pull requests, open issues, CI status and comments. It opens as a workspace tab or in the Explorer, with the title "Github Issues, PRs and CI".
+A view of the GitHub repository behind each workspace: open pull requests, open issues, CI status and comments. It opens as a workspace tab or in the Explorer, with the title "GitHub".
 
 ## What it does
 

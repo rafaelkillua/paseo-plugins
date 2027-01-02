@@ -18,6 +18,7 @@ import { githubListKey, invalidateListQueries } from "./query-keys";
 import type { PluginTheme, Scope } from "./ui";
 import {
 	Button,
+	CI_BADGE_LABELS,
 	CI_LABELS,
 	ciColor,
 	Dot,
@@ -36,34 +37,51 @@ const PAGE_SIZE = 10;
 function PrRow({
 	theme,
 	pr,
+	showState,
 	onSelect,
 }: {
 	theme: PluginTheme;
 	pr: PullRequest;
+	showState: boolean;
 	onSelect: (view: "detail" | "ci") => void;
 }) {
 	const size = fontSize(theme);
 	const muted = { color: theme.colors.foregroundMuted, fontSize: size.sm };
 	return (
-		<View style={{ borderTopWidth: 1, borderTopColor: theme.colors.surface2 }}>
+		<View
+			style={{
+				borderTopWidth: 1,
+				borderTopColor: theme.colors.surface2,
+				flexDirection: "row",
+				alignItems: "flex-start",
+			}}
+		>
 			<Pressable
 				accessibilityRole="button"
 				onPress={() => onSelect("detail")}
-				style={hoverStyle(theme, { padding: 10, gap: 4 })}
+				style={hoverStyle(theme, { flex: 1, minWidth: 0, padding: 10, gap: 4 })}
 			>
 				<Text
 					style={{
 						color: theme.colors.foreground,
 						fontSize: size.base,
-						paddingRight: pr.hasRuns ? 68 : 0,
 					}}
 				>
 					<Text style={muted}>#{pr.number} </Text>
 					{pr.title}
 					{pr.isDraft ? <Text style={muted}> Draft</Text> : null}
 				</Text>
-				<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-					<StateBadge kind="pr" state={pr.state} theme={theme} />
+				<View
+					style={{
+						flexDirection: "row",
+						flexWrap: "wrap",
+						alignItems: "center",
+						gap: 8,
+					}}
+				>
+					{showState ? (
+						<StateBadge kind="pr" state={pr.state} theme={theme} />
+					) : null}
 					<Text style={muted}>{pr.branch}</Text>
 					{pr.author ? <Text style={muted}>@{pr.author}</Text> : null}
 					<Text style={[muted, { marginLeft: "auto" }]}>
@@ -75,24 +93,25 @@ function PrRow({
 				<Pressable
 					accessibilityLabel={`${CI_LABELS[pr.ciState]} on PR ${pr.number}, view details`}
 					accessibilityRole="button"
+					hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
 					onPress={() => onSelect("ci")}
 					style={hoverStyle(theme, {
-						position: "absolute",
-						top: 8,
-						right: 10,
 						flexDirection: "row",
 						alignItems: "center",
-						gap: 6,
-						paddingHorizontal: 8,
+						gap: 4,
+						marginTop: 8,
+						marginRight: 10,
+						paddingHorizontal: 6,
 						paddingVertical: 2,
 						borderRadius: 6,
 						borderWidth: 1,
 						borderColor: theme.colors.surface2,
+						cursor: "pointer",
 					})}
 				>
 					<Dot color={ciColor(theme, pr.ciState)} />
 					<Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>
-						CI
+						{CI_BADGE_LABELS[pr.ciState]}
 					</Text>
 				</Pressable>
 			) : null}
@@ -103,10 +122,12 @@ function PrRow({
 function IssueRow({
 	theme,
 	issue,
+	showState,
 	onPress,
 }: {
 	theme: PluginTheme;
 	issue: Issue;
+	showState: boolean;
 	onPress: () => void;
 }) {
 	const size = fontSize(theme);
@@ -134,7 +155,9 @@ function IssueRow({
 					gap: 6,
 				}}
 			>
-				<StateBadge kind="issue" state={issue.state} theme={theme} />
+				{showState ? (
+					<StateBadge kind="issue" state={issue.state} theme={theme} />
+				) : null}
 				{issue.labels.map((label) => (
 					<LabelChip key={label.name} label={label} theme={theme} />
 				))}
@@ -175,8 +198,11 @@ function Pages<T>({
 					}}
 				>
 					<Button
+						accessibilityLabel="Previous page"
 						disabled={page === 0}
-						label="‹ Previous"
+						icon="ChevronLeft"
+						iconPosition="left"
+						label="Previous"
 						onPress={() => setPage(page - 1)}
 						theme={theme}
 					/>
@@ -189,8 +215,10 @@ function Pages<T>({
 						{page + 1} of {total}
 					</Text>
 					<Button
+						accessibilityLabel="Next page"
 						disabled={page === total - 1}
-						label="Next ›"
+						icon="ChevronRight"
+						label="Next"
 						onPress={() => setPage(page + 1)}
 						theme={theme}
 					/>
@@ -217,15 +245,27 @@ function SectionBody({
 }) {
 	if (error) {
 		return (
-			<Note danger theme={theme}>
-				{error}
-			</Note>
+			<View style={{ padding: 12 }}>
+				<Note danger theme={theme}>
+					{error}
+				</Note>
+			</View>
 		);
 	}
 	if (loading) {
-		return <Note theme={theme}>Searching...</Note>;
+		return (
+			<View style={{ padding: 12 }}>
+				<Note theme={theme}>Searching...</Note>
+			</View>
+		);
 	}
-	return count === 0 ? <Note theme={theme}>{emptyText}</Note> : children;
+	return count === 0 ? (
+		<View style={{ padding: 12 }}>
+			<Note theme={theme}>{emptyText}</Note>
+		</View>
+	) : (
+		children
+	);
 }
 
 function Section({
@@ -327,9 +367,11 @@ function Section({
 			</View>
 			{filters}
 			{warning ? (
-				<Note danger theme={theme}>
-					{warning}
-				</Note>
+				<View style={{ padding: 12 }}>
+					<Note danger theme={theme}>
+						{warning}
+					</Note>
+				</View>
 			) : null}
 			<SectionBody
 				count={count}
@@ -486,6 +528,7 @@ function RepoContent({
 										})
 									}
 									pr={pr}
+									showState={prFilter.applied.state === "all"}
 									theme={theme}
 								/>
 							)}
@@ -526,6 +569,7 @@ function RepoContent({
 									issue={issue}
 									key={issue.number}
 									onPress={() => setSelection({ kind: "issue", item: issue })}
+									showState={issueFilter.applied.state === "all"}
 									theme={theme}
 								/>
 							)}
